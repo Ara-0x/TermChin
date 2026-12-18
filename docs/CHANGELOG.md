@@ -4,6 +4,65 @@ Notable changes to TermChin (Course Planner), newest first.
 Versions are written as `versionName (versionCode)` exactly as they appear in
 `app/build.gradle.kts` — the single source of truth also checked by CI.
 
+## [2.23.0] (40) — 2026-12-18 planner constraints, full ZIP backup, reminders & widgets
+
+Students can now steer the schedule search with hard and soft constraints:
+blocked day/time slots, locked groups per course, banned instructors,
+preferred instructors, and an optional weekly day limit. Constraints persist in
+Room, survive full backups, and the planner immediately re-searches when a
+constraint changes. This release also lands the offline reminder and home-screen
+widget features, the full transactional ZIP backup, and "Open with TermChin" for
+saved portal files.
+
+Baseline: **66 suites / 441 tests, 0 failures**.
+
+### Added
+
+- **Planner constraints.** `engine/PlannerConstraints.kt` defines hard blocked
+  slots, per-course locked groups, banned instructors, preferred instructors
+  (soft score bonus), and an optional maximum class days per week. Instructor
+  names are normalized before compare/store (trim, collapse whitespace, Arabic
+  `ي`/`ك` to Persian, strip `دکتر`/`مهندس`/`استاد`, remove ZWNJ) while the
+  original display name stays in the UI. Search runs off the main thread on
+  `Dispatchers.Default`, filters candidates before search, prunes by max days,
+  and returns structured `CourseConstraintRemoval` reasons for zero-candidate
+  courses; incomplete results cannot be applied.
+- **Persistent constraints.** Room table `planner_constraints` (`SINGLETON_ID
+  = 1`) stores the JSON-encoded constraint set; `AppDatabase` moves to v7 with a
+  non-destructive `MIGRATION_6_7` and exported `7.json` schema. Repository APIs
+  load/replace constraints, and the ViewModel updates state immediately,
+  persists writes, rolls back on failure, and re-runs generation if a result is
+  already displayed.
+- **Full ZIP backup with constraints.** Full backup export/import includes
+  planner constraints and bumps the manifest `schemaVersion` to 2 while the
+  archive container version stays 1; old backups (missing or version-1
+  `schemaVersion`) import with empty constraints. Locked-group IDs are remapped
+  on restore, attachment bytes are copied into app-private storage, and the
+  whole restore runs atomically in one Room transaction. Legacy JSON/CSV
+  import/export remains supported.
+- **Persian RTL constraints UI.** A «محدودیت‌ها» bottom sheet on the planner
+  covers all constraint sections, active-constraint chips can be removed, and
+  the planner/generate button shows an active-count badge. All new strings live
+  in `strings.xml` with TalkBack `contentDescription`s and large-font support.
+- **Local reminders and widgets.** Offline class/exam reminder notifications
+  (10/15/30 minutes before class and an exam eve reminder) on two separate
+  channels, an enable switch that requests notification permission only when
+  turned on, boot/time-change rescheduling, and two home-screen widgets
+  ("Next class" and "Today's schedule").
+- **Open portal files with TermChin.** `MainActivity` accepts local
+  `content://`/`file://` HTML/MHTML files via `ACTION_VIEW` (`singleTop`) and
+  feeds them through the same portal import pipeline and error messages.
+
+### Changed
+
+- Android Gradle Plugin updated to 9.5.3.
+- The CI permission gate allow-lists `INTERNET`,
+  `REQUEST_INSTALL_PACKAGES`, `POST_NOTIFICATIONS`, and
+  `RECEIVE_BOOT_COMPLETED` on the built release APK and still fails on any other
+  permission; `android:allowBackup="false"` remains enforced.
+- `docs/SECURITY.md` and the README document the four permissions, the full ZIP
+  backup scope, attachment restore storage, and Open-with import behavior.
+
 ## [2.22.0] (39) — 2026-11-10 in-app update download & home/settings polish
 
 The update prompt is now an actual update. «دانلود» no longer bounces the user to
