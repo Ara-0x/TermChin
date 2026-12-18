@@ -1,14 +1,21 @@
 package ir.courseplanner.app.ui
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import ir.courseplanner.app.BuildConfig
+import ir.courseplanner.app.data.backup.BackupArchive
+import ir.courseplanner.app.data.backup.BackupAttachmentStore
+import ir.courseplanner.app.data.backup.BackupCodec
+import ir.courseplanner.app.data.backup.BackupCounts
+import ir.courseplanner.app.data.backup.BackupReadResult
 import ir.courseplanner.app.data.importer.CourseImporter
 import ir.courseplanner.app.data.importer.ImportItem
 import ir.courseplanner.app.data.importer.ImportResult
 import ir.courseplanner.app.data.importer.MhtHtmlExtractor
 import ir.courseplanner.app.data.importer.PooyaHtmlParser
+import ir.courseplanner.app.data.local.APP_DATABASE_VERSION
 import ir.courseplanner.app.data.model.AcademicTermWithCourses
 import ir.courseplanner.app.data.model.AttendanceRecord
 import ir.courseplanner.app.data.model.AttendanceStats
@@ -34,11 +41,16 @@ import ir.courseplanner.app.data.preferences.ThemeMode
 import ir.courseplanner.app.data.preferences.TimetableDensity
 import ir.courseplanner.app.data.preferences.UserPreferences
 import ir.courseplanner.app.data.repository.CourseRepository
+import ir.courseplanner.app.engine.BlockedSlot
+import ir.courseplanner.app.engine.CourseConstraintRemoval
 import ir.courseplanner.app.engine.CourseSuggestionRanker
 import ir.courseplanner.app.engine.OptimizationPreference
+import ir.courseplanner.app.engine.PlannerConstraints
 import ir.courseplanner.app.engine.ScheduleEngine
 import ir.courseplanner.app.engine.ScheduleMetrics
 import ir.courseplanner.app.engine.ScoredSchedule
+import ir.courseplanner.app.engine.normalizeInstructorName
+import ir.courseplanner.app.notifications.ReminderScheduler
 import ir.courseplanner.app.update.ApkDownloader
 import ir.courseplanner.app.update.ApkInspector
 import ir.courseplanner.app.update.ApkVerifier
@@ -49,14 +61,17 @@ import ir.courseplanner.app.update.UpdateDownloadState
 import ir.courseplanner.app.update.UpdateFailure
 import ir.courseplanner.app.update.UpdatePromptGate
 import ir.courseplanner.app.util.JalaliDate
+import ir.courseplanner.app.widget.ScheduleWidgetUpdater
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -117,6 +132,8 @@ data class GenerationState(
     val message: String? = null,
     /** Selected courses with zero usable sections (reported, never silently dropped). */
     val skippedCourses: List<String> = emptyList(),
+    /** Per-course explanation of which hard constraints removed all groups. */
+    val constraintRemovals: List<CourseConstraintRemoval> = emptyList(),
     /** True when the search hit its safety cap (best-so-far is still shown). */
     val truncated: Boolean = false
 ) {
@@ -215,6 +232,73 @@ class CoursePlannerViewModel @Inject constructor(
 ) : AndroidViewModel(application) {
 
     val userPreferences: StateFlow<UserPreferences> = preferencesManager.preferences
+
+    // User-defined planner constraints (persisted in Room, normalized).
+    private val _plannerConstraints = MutableStateFlow(PlannerConstraints.EMPTY)
+    val plannerConstraints: StateFlow<PlannerConstraints> = _plannerConstraints.asStateFlow()
+
+    /** Rerun requested while a search was already in flight. */
+    private var rerunGenerationAfterCurrent = false
+
+    /**
+     * Keeps local reminders and home-screen widgets in sync with the enrolled
+     * sections and preferences. Runs on every Flow emission (initial load,
+     * course/enrollment edits, settings changes, backup restore, term reset)
+     * off the main thread; failures are logged and never crash the UI.
+     */
+    init {
+        viewModelScope.launch {
+            try {
+                _plannerConstraints.value = repository.getPlannerConstraintsOnce()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("CoursePlannerVM", "Loading planner constraints failed", e)
+            }
+        }
+        viewModelScope.launch {
+            combine(
+                repository.enrolledSections,
+                preferencesManager.preferences
+            ) { sections, preferences -> sections to preferences }
+                .distinctUntilChanged()
+                .collect { (sections, preferences) ->
+                    syncRemindersAndWidgets(sections, preferences)
+                }
+        }
+    }
+
+    private suspend fun syncRemindersAndWidgets(
+        sections: List<SectionWithDetails>,
+        preferences: UserPreferences
+    ) {
+        val app = getApplication<Application>()
+        withContext(Dispatchers.IO) {
+            try {
+                ReminderScheduler.syncWith(app, sections, preferences)
+                ScheduleWidgetUpdater.updateAllWith(app, sections, preferences)
+            } catch (e: Exception) {
+                android.util.Log.e("CoursePlannerVM", "Background sync failed", e)
+            }
+        }
+    }
+
+    /** Re-reads wall-clock-sensitive inputs when the app returns to foreground. */
+    fun refreshScheduleSurfaces() {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            withContext(Dispatchers.IO) {
+                try {
+                    val preferences = preferencesManager.currentPreferences()
+                    val sections = repository.getEnrolledSectionsOnce()
+                    ReminderScheduler.syncWith(app, sections, preferences)
+                    ScheduleWidgetUpdater.updateAllWith(app, sections, preferences)
+                } catch (e: Exception) {
+                    android.util.Log.e("CoursePlannerVM", "Schedule refresh failed", e)
+                }
+            }
+        }
+    }
 
     // NOTE: there is deliberately NO startup "cleanup" here. Until v2.5.0 this
     // class ran `repository.clearAllData()` whenever a DataStore marker
@@ -616,6 +700,13 @@ class CoursePlannerViewModel @Inject constructor(
     val isErrorMessage: StateFlow<Boolean> = _isErrorMessage.asStateFlow()
 
     /**
+     * Parsed ZIP backup waiting for explicit confirmation. Null when no restore
+     * dialog is open; the database is untouched until [confirmBackupRestore].
+     */
+    private val _pendingBackupRestore = MutableStateFlow<BackupArchive?>(null)
+    val pendingBackupRestore: StateFlow<BackupArchive?> = _pendingBackupRestore.asStateFlow()
+
+    /**
      * True while the schedule generator is searching. The search walks a large
      * combination space on slower devices, so the screen has to say "working"
      * (and refuse a second tap) instead of looking frozen.
@@ -796,6 +887,14 @@ class CoursePlannerViewModel @Inject constructor(
 
     fun setAbsenceLimit(limit: Int) {
         preferencesManager.setAbsenceLimit(limit)
+    }
+
+    fun setNotificationsEnabled(enabled: Boolean) {
+        preferencesManager.setNotificationsEnabled(enabled)
+    }
+
+    fun setReminderLeadMinutes(minutes: Int) {
+        preferencesManager.setReminderLeadMinutes(minutes)
     }
 
     /** Courses → academic record sub-screen; back returns to «دروس من». */
@@ -1159,13 +1258,145 @@ class CoursePlannerViewModel @Inject constructor(
     fun setOptimizationPreference(preference: OptimizationPreference) {
         if (_optimizationPreference.value == preference) return
         _optimizationPreference.value = preference
-        val state = _generationState.value
-        if (!state.isGenerated) return
         // Only the previous Top-K (cut with the OLD weights) is retained, so a
         // mere re-rank of those few survivors could not recover combinations the
         // old cut already discarded. Re-run the search over the full candidate
         // space so the new preference judges every valid schedule.
+        rerunScheduleGeneratorIfGenerated()
+    }
+
+    // ---------------------------------------------------------------------
+    // User-defined planner constraints
+    // ---------------------------------------------------------------------
+
+    /**
+     * Replaces the active planner constraints, persists them, and re-runs the
+     * generator when a result is currently displayed. Local state updates
+     * immediately so the UI/search never lag behind the user's tap; a failed
+     * disk write rolls the state back and shows a visible error.
+     */
+    fun setPlannerConstraints(constraints: PlannerConstraints) {
+        val normalized = constraints.normalized()
+        val previous = _plannerConstraints.value
+        if (normalized == previous) return
+        _plannerConstraints.value = normalized
+        rerunScheduleGeneratorIfGenerated()
+        viewModelScope.launch {
+            try {
+                repository.savePlannerConstraints(normalized)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("CoursePlannerVM", "Saving planner constraints failed", e)
+                if (_plannerConstraints.value == normalized) {
+                    _plannerConstraints.value = previous
+                    rerunScheduleGeneratorIfGenerated()
+                }
+                showError("ذخیرهٔ محدودیت‌های برنامه‌ساز ناموفق بود؛ لطفاً دوباره تلاش کنید.")
+            }
+        }
+    }
+
+    fun updatePlannerConstraints(transform: (PlannerConstraints) -> PlannerConstraints) {
+        setPlannerConstraints(transform(_plannerConstraints.value))
+    }
+
+    fun addBlockedSlot(dayOfWeek: Int, startTime: String, endTime: String) {
+        val slot = BlockedSlot(
+            dayOfWeek = dayOfWeek,
+            startTime = startTime.trim(),
+            endTime = endTime.trim()
+        )
+        if (dayOfWeek !in 0..6 || !slot.isValid) {
+            showError("بازهٔ زمانی نامعتبر است؛ ساعت پایان باید بعد از ساعت شروع باشد.")
+            return
+        }
+        updatePlannerConstraints { current ->
+            val updated = (current.blockedSlots.filterNot { it == slot } + slot)
+                .distinct()
+                .sortedWith(compareBy({ it.dayOfWeek }, { it.startTime }, { it.endTime }))
+            current.copy(blockedSlots = updated)
+        }
+    }
+
+    fun removeBlockedSlot(slot: BlockedSlot) {
+        val normalized = slot.copy(startTime = slot.startTime.trim(), endTime = slot.endTime.trim())
+        updatePlannerConstraints { current ->
+            current.copy(blockedSlots = current.blockedSlots.filterNot { it == normalized })
+        }
+    }
+
+    fun setLockedGroup(courseId: Long, sectionId: Long) {
+        if (courseId <= 0L || sectionId <= 0L) return
+        updatePlannerConstraints { current ->
+            current.copy(lockedGroups = current.lockedGroups + (courseId to sectionId))
+        }
+    }
+
+    fun clearLockedGroup(courseId: Long) {
+        updatePlannerConstraints { current ->
+            current.copy(lockedGroups = current.lockedGroups - courseId)
+        }
+    }
+
+    fun setInstructorBanned(name: String, banned: Boolean) {
+        val normalized = normalizeInstructorName(name)
+        if (normalized.isBlank()) return
+        updatePlannerConstraints { current ->
+            if (banned) {
+                current.copy(
+                    bannedInstructors = current.bannedInstructors + normalized,
+                    preferredInstructors = current.preferredInstructors - normalized
+                )
+            } else {
+                current.copy(bannedInstructors = current.bannedInstructors - normalized)
+            }
+        }
+    }
+
+    fun setInstructorPreferred(name: String, preferred: Boolean) {
+        val normalized = normalizeInstructorName(name)
+        if (normalized.isBlank()) return
+        updatePlannerConstraints { current ->
+            if (preferred) {
+                current.copy(
+                    preferredInstructors = current.preferredInstructors + normalized,
+                    bannedInstructors = current.bannedInstructors - normalized
+                )
+            } else {
+                current.copy(preferredInstructors = current.preferredInstructors - normalized)
+            }
+        }
+    }
+
+    fun setMaxDaysPerWeek(days: Int?) {
+        if (days != null && days !in 1..7) {
+            showError("تعداد روزهای حضور باید بین ۱ تا ۷ باشد.")
+            return
+        }
+        updatePlannerConstraints { current -> current.copy(maxDaysPerWeek = days) }
+    }
+
+    fun clearPlannerConstraints() {
+        setPlannerConstraints(PlannerConstraints.EMPTY)
+    }
+
+    private fun rerunScheduleGeneratorIfGenerated() {
+        if (!_generationState.value.isGenerated) return
+        if (_isGenerating.value) {
+            rerunGenerationAfterCurrent = true
+            return
+        }
         runScheduleGenerator()
+    }
+
+    private fun constraintRemovalNote(removals: List<CourseConstraintRemoval>): String {
+        if (removals.isEmpty()) return ""
+        val details = removals.joinToString("؛ ") { removal ->
+            val reasons = removal.constraints.joinToString("، ") { it.titleFa }
+            "«${removal.courseName}» ($reasons)"
+        }
+        return " محدودیت‌ها گروه‌های این دروس را حذف کردند: $details."
     }
 
     /**
@@ -1217,17 +1448,27 @@ class CoursePlannerViewModel @Inject constructor(
             val generatorCourses = courses.map { cws ->
                 ir.courseplanner.app.engine.GeneratorCourse(
                     courseName = cws.course.name,
-                    sections = sectionsGrouped[cws.course.id].orEmpty()
+                    sections = sectionsGrouped[cws.course.id].orEmpty(),
+                    courseId = cws.course.id
+                )
+            }
+            val constraints = _plannerConstraints.value
+
+            val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                ScheduleEngine.generateTopSchedules(
+                    courses = generatorCourses,
+                    preference = _optimizationPreference.value,
+                    constraints = constraints
                 )
             }
 
-            val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                ScheduleEngine.generateTopSchedules(generatorCourses, _optimizationPreference.value)
-            }
-
             if (result.ranked.isEmpty()) {
-                val detail = if (result.skippedCourses.isNotEmpty()) {
+                val skippedNote = if (result.skippedCourses.isNotEmpty()) {
                     " برای این دروس هیچ گروه قابل‌استفاده‌ای وجود ندارد: ${result.skippedCourses.joinToString("، ")}."
+                } else ""
+                val constraintNote = constraintRemovalNote(result.constraintRemovals)
+                val detail = if (skippedNote.isNotEmpty() || constraintNote.isNotEmpty()) {
+                    skippedNote + constraintNote
                 } else {
                     " همزمانی ساعات کلاس‌ها یا تداخل روز امتحانات مانع ساخت برنامه است."
                 }
@@ -1236,12 +1477,14 @@ class CoursePlannerViewModel @Inject constructor(
                     combinations = emptyList(),
                     rawCombinations = emptyList(),
                     message = "هیچ ترکیب بدون تداخلی برای دروس انتخاب شده یافت نشد." + detail,
-                    skippedCourses = result.skippedCourses
+                    skippedCourses = result.skippedCourses,
+                    constraintRemovals = result.constraintRemovals
                 )
             } else {
                 val skippedNote = if (result.skippedCourses.isNotEmpty()) {
                     " این دروس گروه قابل‌استفاده‌ای نداشتند و لحاظ نشدند: ${result.skippedCourses.joinToString("، ")}."
                 } else ""
+                val constraintNote = constraintRemovalNote(result.constraintRemovals)
                 val truncatedNote = if (result.truncated) {
                     " جست‌وجو به سقف امن رسید؛ بهترین‌های یافت‌شده نمایش داده می‌شود."
                 } else ""
@@ -1251,12 +1494,19 @@ class CoursePlannerViewModel @Inject constructor(
                     rawCombinations = result.ranked.map { it.schedule },
                     currentIndex = 0,
                     message = "${result.totalValid} ترکیب بدون تداخل بررسی شد؛ ${result.ranked.size} پیشنهاد برتر نمایش داده می‌شود." +
-                        skippedNote + truncatedNote,
+                        skippedNote + constraintNote + truncatedNote,
                     skippedCourses = result.skippedCourses,
+                    constraintRemovals = result.constraintRemovals,
                     truncated = result.truncated
                 )
             }
-        }.invokeOnCompletion { _isGenerating.value = false }
+        }.invokeOnCompletion {
+            _isGenerating.value = false
+            if (rerunGenerationAfterCurrent) {
+                rerunGenerationAfterCurrent = false
+                runScheduleGenerator()
+            }
+        }
     }
 
     fun nextCombination() {
@@ -1547,6 +1797,164 @@ class CoursePlannerViewModel @Inject constructor(
                 CourseRepository.UpdateSectionResult.NotFound -> {
                     showError("گروه موردنظر یافت نشد؛ ممکن است حذف شده باشد.")
                 }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Full ZIP backup / restore
+    // ---------------------------------------------------------------------
+
+    private fun formatBackupSummary(counts: BackupCounts): String {
+        fun fa(value: Int): String = JalaliDate.toFaDigits(value.toString())
+        val attachments = if (counts.attachments > 0) {
+            " (${fa(counts.attachments)} پیوست)"
+        } else {
+            ""
+        }
+        return "${fa(counts.courses)} درس، ${fa(counts.documents)} جزوه$attachments، " +
+            "${fa(counts.academicTerms)} ترم پایان‌یافته"
+    }
+
+    /**
+     * Writes the complete backup ZIP (all tables + preferences + readable
+     * attachments) to the user-picked SAF [uri]. The output stream is closed
+     * here via `use`; the archive is built off the main thread.
+     */
+    fun exportBackupZip(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val app = getApplication<Application>()
+                val attachmentStore = BackupAttachmentStore(app)
+                val snapshot = repository.snapshotBackupData()
+                val preferences = preferencesManager.preferences.value
+                val manifest = withContext(Dispatchers.IO) {
+                    val output = app.contentResolver.openOutputStream(uri)
+                        ?: throw java.io.IOException("output stream unavailable for $uri")
+                    output.use { stream ->
+                        BackupCodec.write(
+                            output = stream,
+                            data = snapshot,
+                            preferences = preferences,
+                            appVersion = BuildConfig.VERSION_NAME,
+                            databaseVersion = APP_DATABASE_VERSION,
+                            readAttachment = { doc -> attachmentStore.readAttachment(doc.fileUri) }
+                        )
+                    }
+                }
+                showInfo("پشتیبان کامل ZIP ذخیره شد (${formatBackupSummary(manifest.counts)}).")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("CoursePlannerVM", "Backup export failed", e)
+                showError("ساخت فایل پشتیبان ZIP ناموفق بود؛ لطفاً مقصد دیگری انتخاب کنید و دوباره تلاش کنید.")
+            }
+        }
+    }
+
+    /**
+     * Reads and validates a picked ZIP backup without touching the database.
+     * On success the parsed archive is exposed through [pendingBackupRestore]
+     * so the UI can ask for explicit confirmation before replacing all data.
+     */
+    fun prepareBackupRestore(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val app = getApplication<Application>()
+                val result = withContext(Dispatchers.IO) {
+                    val input = app.contentResolver.openInputStream(uri)
+                    if (input == null) {
+                        BackupReadResult.Failure("خواندن فایل انتخاب‌شده ممکن نیست؛ دسترسی به فایل را بررسی کنید.")
+                    } else {
+                        input.use { BackupCodec.read(it) }
+                    }
+                }
+                when (result) {
+                    is BackupReadResult.Success -> {
+                        _pendingBackupRestore.value = result.archive
+                    }
+                    is BackupReadResult.Failure -> {
+                        showError(result.message)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("CoursePlannerVM", "Backup read failed", e)
+                showError("خواندن فایل پشتیبان ناموفق بود.")
+            }
+        }
+    }
+
+    fun cancelBackupRestore() {
+        _pendingBackupRestore.value = null
+    }
+
+    /**
+     * Replaces every table with the confirmed archive, remapping old ids to
+     * newly inserted rows inside one Room transaction. Restored attachments
+     * are copied into app-private storage before the transaction and exposed
+     * through the app's FileProvider; unused copies are pruned afterwards
+     * (including when the restore rolls back). Preferences are applied only
+     * after the database transaction succeeds.
+     */
+    fun confirmBackupRestore() {
+        val archive = _pendingBackupRestore.value ?: return
+        _pendingBackupRestore.value = null
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val attachmentStore = BackupAttachmentStore(app)
+            try {
+                val restoredAttachmentUris = withContext(Dispatchers.IO) {
+                    val docsById = archive.data.documents.associateBy { it.id }
+                    val uris = mutableMapOf<Long, String>()
+                    for ((oldDocumentId, bytes) in archive.attachments) {
+                        val document = docsById[oldDocumentId] ?: continue
+                        val uri = attachmentStore.restoreAttachment(
+                            documentId = oldDocumentId,
+                            fileName = document.fileName,
+                            bytes = bytes
+                        )
+                        if (uri != null) uris[oldDocumentId] = uri
+                    }
+                    uris
+                }
+                repository.restoreBackup(archive.data, restoredAttachmentUris)
+                _plannerConstraints.value = try {
+                    repository.getPlannerConstraintsOnce()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    android.util.Log.e("CoursePlannerVM", "Reloading restored constraints failed", e)
+                    archive.data.plannerConstraints
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("CoursePlannerVM", "Backup restore failed", e)
+                showError("بازیابی فایل پشتیبان ناموفق بود؛ داده‌های فعلی دست‌نخورده باقی ماندند.")
+                return@launch
+            } finally {
+                withContext(NonCancellable + Dispatchers.IO) {
+                    try {
+                        val usedUris = repository.getAllDocumentsOnce()
+                            .mapNotNull { it.fileUri }
+                            .toSet()
+                        attachmentStore.pruneUnused(usedUris)
+                    } catch (_: Exception) {
+                        // Cleanup is best effort; the restore outcome is already decided.
+                    }
+                }
+            }
+            try {
+                preferencesManager.restorePreferences(archive.preferences)
+                _generationState.value = GenerationState()
+                showInfo("بازیابی کامل انجام شد (${formatBackupSummary(archive.manifest.counts)}).")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("CoursePlannerVM", "Preferences restore failed", e)
+                showError("داده‌ها بازیابی شدند، اما اعمال تنظیمات از فایل پشتیبان ناموفق بود.")
             }
         }
     }
