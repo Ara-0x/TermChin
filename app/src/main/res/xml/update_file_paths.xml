@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  The only path FileProvider may serve: the app's private update cache. The
-  system installer receives a one-shot content:// URI for the verified APK.
+  Paths FileProvider may serve (app-private storage only):
+  - updates/: the verified APK handed to the system installer;
+  - backup_attachments/: document attachment bytes restored from a full ZIP
+    backup, opened from the Documents screen through a per-URI read grant.
 -->
 <paths>
     <cache-path name="updates" path="updates/" />
+    <files-path name="backup_attachments" path="backup_attachments/" />
 </paths>

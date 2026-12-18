@@ -217,20 +217,26 @@ jobs:
           fi
           echo "Signature matches the TermChin release key (and is not the retired one)."
 
-      # TermChin's permission surface is deliberately tiny and explicit:
-      #   * INTERNET                — one unauthenticated HTTPS GET to
-      #                               api.github.com, plus the optional
-      #                               in-app APK download the user starts;
-      #   * REQUEST_INSTALL_PACKAGES— lets the user hand the verified APK to
-      #                               Android's own installer. It grants no
-      #                               silent-install power: the system still
-      #                               shows its confirmation dialog, and the
-      #                               user must allow the source in Settings.
-      # OS-level backup stays disabled. All three are user-facing promises
+      # TermChin's permission surface is deliberately small and explicit:
+      #   * INTERNET                 — one unauthenticated HTTPS GET to
+      #                                api.github.com, plus the optional
+      #                                in-app APK download the user starts;
+      #   * REQUEST_INSTALL_PACKAGES — lets the user hand the verified APK to
+      #                                Android's own installer. It grants no
+      #                                silent-install power: the system still
+      #                                shows its confirmation dialog, and the
+      #                                user must allow the source in Settings.
+      #   * POST_NOTIFICATIONS       — Android 13+ runtime permission asked
+      #                                only when the user enables local
+      #                                class/exam reminders; nothing leaves
+      #                                the device.
+      #   * RECEIVE_BOOT_COMPLETED   — lets the app restore its local
+      #                                AlarmManager reminders after reboot.
+      # OS-level backup stays disabled. All are user-facing promises
       # documented in README.md and docs/SECURITY.md. Inspect the BUILT APK
       # (merged manifest) so a regression introduced by any dependency or build
       # flag fails here, not in review.
-      - name: Network & backup gate (INTERNET + install hand-off only, OS backup disabled)
+      - name: Network, reminder & backup gate (permission allow-list, OS backup disabled)
         run: |
           APK=$(find app/build/outputs/apk/release/ -name "*.apk" | head -n 1)
           if [ -z "$APK" ]; then
@@ -241,9 +247,11 @@ jobs:
           PERMS=$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions "$APK")
           echo "$PERMS"
           # Allow-list, not a deny-list: INTERNET (update check + user-started
-          # download) and REQUEST_INSTALL_PACKAGES (open the system installer for
-          # the verified file) are the ONLY capability permissions TermChin may
-          # ever request. Anything else (location, contacts, storage, camera, ...)
+          # download), REQUEST_INSTALL_PACKAGES (open the system installer for
+          # the verified file), POST_NOTIFICATIONS (runtime opt-in reminders)
+          # and RECEIVE_BOOT_COMPLETED (restore local reminder alarms after
+          # reboot) are the ONLY capability permissions TermChin may ever
+          # request. Anything else (location, contacts, storage, camera, ...)
           # is a build failure, because the app stores everything locally and
           # never reads the user's files or device state.
           #
@@ -255,6 +263,8 @@ jobs:
           # itself (both old and new `aapt` formats) rather than hardcoded.
           ALLOWED_INTERNET="android.permission.INTERNET"
           ALLOWED_INSTALL="android.permission.REQUEST_INSTALL_PACKAGES"
+          ALLOWED_NOTIFICATIONS="android.permission.POST_NOTIFICATIONS"
+          ALLOWED_BOOT="android.permission.RECEIVE_BOOT_COMPLETED"
           APP_ID=$(printf '%s\n' "$PERMS" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
           if [ -z "$APP_ID" ]; then
             APP_ID=$(printf '%s\n' "$PERMS" | sed -n "s/^package: \([^ ]*\).*/\1/p")
@@ -268,8 +278,10 @@ jobs:
             [ -n "$PERM" ] || continue
             if [ "$PERM" != "$ALLOWED_INTERNET" ] \
               && [ "$PERM" != "$ALLOWED_INSTALL" ] \
+              && [ "$PERM" != "$ALLOWED_NOTIFICATIONS" ] \
+              && [ "$PERM" != "$ALLOWED_BOOT" ] \
               && [ "$PERM" != "$SELF_GUARD" ]; then
-              echo "::error::Release APK requests an unexpected permission: $PERM (only $ALLOWED_INTERNET, $ALLOWED_INSTALL and the app's own $SELF_GUARD are allowed)."
+              echo "::error::Release APK requests an unexpected permission: $PERM (only $ALLOWED_INTERNET, $ALLOWED_INSTALL, $ALLOWED_NOTIFICATIONS, $ALLOWED_BOOT and the app's own $SELF_GUARD are allowed)."
               exit 1
             fi
           done <<< "$(echo "$PERMS" | sed -n "s/^uses-permission: name='\([^']*\)'.*/\1/p")"
@@ -281,7 +293,15 @@ jobs:
             echo "::error::Release APK no longer declares $ALLOWED_INSTALL - the in-app install hand-off would be blocked."
             exit 1
           fi
-          echo "Permission surface OK: INTERNET + REQUEST_INSTALL_PACKAGES (+ the app's own dynamic-receiver guard) — no silent install, no device access."
+          if ! echo "$PERMS" | grep -q "$ALLOWED_NOTIFICATIONS"; then
+            echo "::error::Release APK no longer declares $ALLOWED_NOTIFICATIONS - reminder notifications would be blocked on Android 13+."
+            exit 1
+          fi
+          if ! echo "$PERMS" | grep -q "$ALLOWED_BOOT"; then
+            echo "::error::Release APK no longer declares $ALLOWED_BOOT - reminders could not be restored after reboot."
+            exit 1
+          fi
+          echo "Permission surface OK: INTERNET + REQUEST_INSTALL_PACKAGES + POST_NOTIFICATIONS + RECEIVE_BOOT_COMPLETED (+ the app's own dynamic-receiver guard) — no silent install, no device access."
           echo "=== allowBackup in the merged manifest ==="
           ALLOW_BACKUP_LINE=$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump xmltree "$APK" AndroidManifest.xml | grep "android:allowBackup" || true)
           echo "${ALLOW_BACKUP_LINE:-<allowBackup attribute absent>}"

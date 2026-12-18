@@ -2,22 +2,34 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!--
-      Two permissions, both tied to the single feature that uses the network:
-      updating the app.
+      Four permissions, each tied to one explicit local feature:
 
       INTERNET — one unauthenticated HTTPS GET to api.github.com on a cold start
       to ask whether a newer TermChin release exists, plus the APK download the
       user explicitly starts from that prompt (see update/GitHubReleaseParser.kt
       and update/ApkDownloader.kt). No other host, no analytics, no user data.
+
       REQUEST_INSTALL_PACKAGES — lets the app hand the downloaded, checksum-
       verified APK to Android's own package installer. The app never installs
       anything silently: the system installer shows its own confirmation UI, and
       on Android 8+ the user must first enable "install unknown apps" for
-      TermChin. Nothing else is added; the APK is gated in CI against an explicit
+      TermChin.
+
+      POST_NOTIFICATIONS — Android 13+ runtime permission requested only when
+      the user turns on class/exam reminders in Settings. Reminders are local
+      AlarmManager notifications; nothing leaves the device.
+
+      RECEIVE_BOOT_COMPLETED — lets the app restore its local reminder alarms
+      after a reboot (alarms are not persisted by Android). No data is read or
+      transmitted on boot.
+
+      Nothing else is added; the APK is gated in CI against an explicit
       allow-list (see .github/workflows/build-apk.yml).
     -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
         android:name=".CoursePlannerApplication"
@@ -30,6 +42,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTop"
             android:label="@string/app_name"
             android:theme="@style/Theme.MyApplication">
             <intent-filter>
@@ -37,13 +50,61 @@
 
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+
+            <!--
+              "Open with TermChin" for a saved portal page: tapping a downloaded
+              HTML/MHTML file in Files or a browser's downloads list presents
+              TermChin in the chooser and imports that file directly. Only local
+              content:// and file:// URIs are supported (no http/https links and
+              no extra permission); the URI grant from the sender is temporary.
+            -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:host="*" />
+                <data android:mimeType="text/html" />
+                <data android:mimeType="application/xhtml+xml" />
+                <data android:mimeType="multipart/related" />
+                <data android:mimeType="message/rfc822" />
+                <data android:mimeType="application/x-mimearchive" />
+                <data android:mimeType="application/mhtml" />
+                <data android:mimeType="text/mhtml" />
+            </intent-filter>
+
+            <!-- Some file managers report .mht/.mhtml as a generic binary MIME;
+                 match the filename extension as a fallback. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+                <data android:pathPattern=".*\\.html" />
+                <data android:pathPattern=".*\\.htm" />
+                <data android:pathPattern=".*\\.mht" />
+                <data android:pathPattern=".*\\.mhtml" />
+                <data android:pathPattern=".*\\.HTML" />
+                <data android:pathPattern=".*\\.HTM" />
+                <data android:pathPattern=".*\\.MHT" />
+                <data android:pathPattern=".*\\.MHTML" />
+            </intent-filter>
         </activity>
 
         <!--
-          Exposes exactly one cache folder — cacheDir/updates/, where the update
-          download is stored — as a temporary, read-only content:// URI for the
-          system installer. It is not exported, grants only per-URI read access,
-          and points at app-private storage, so no user file is reachable.
+          Exposes two app-private folders as temporary, read-only content://
+          URIs: cacheDir/updates/ (the verified update APK handed to the system
+          installer) and filesDir/backup_attachments/ (document attachments
+          restored from a full ZIP backup). It is not exported, grants only
+          per-URI read access, and no user file is reachable.
         -->
         <provider
             android:name="androidx.core.content.FileProvider"
@@ -54,6 +115,49 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/update_file_paths" />
         </provider>
+
+        <!-- Two home-screen widget sizes: next class (small) and today's list (large). -->
+        <receiver
+            android:name=".widget.NextClassWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_next_class_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_next_class" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.TodayClassesWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_today_classes_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_today_classes" />
+        </receiver>
+
+        <!-- Local reminder alarm target (explicit PendingIntent, not exported). -->
+        <receiver
+            android:name=".notifications.ReminderAlarmReceiver"
+            android:exported="false" />
+
+        <!-- Restores local alarms/widgets after reboot, app update, or clock changes. -->
+        <receiver
+            android:name=".notifications.ReminderRescheduleReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+            </intent-filter>
+        </receiver>
     </application>
 
 </manifest>

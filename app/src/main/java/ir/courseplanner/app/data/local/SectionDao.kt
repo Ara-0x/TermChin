@@ -33,6 +33,11 @@ interface SectionDao {
     @Query("SELECT * FROM course_sections WHERE isEnrolled = 1")
     fun getEnrolledSections(): Flow<List<SectionWithDetails>>
 
+    /** One-shot enrolled snapshot for widgets and reminder scheduling. */
+    @Transaction
+    @Query("SELECT * FROM course_sections WHERE isEnrolled = 1")
+    suspend fun getEnrolledSectionsOnce(): List<SectionWithDetails>
+
     @Transaction
     @Query("SELECT * FROM course_sections")
     fun getAllSectionsWithDetails(): Flow<List<SectionWithDetails>>

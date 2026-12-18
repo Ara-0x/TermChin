@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -125,8 +126,20 @@ data class UserPreferences(
      * sets this to false; the Home screen then offers «شروع ترم جدید».
      * Defaults to true so existing installs stay exactly as they were.
      */
-    val isTermActive: Boolean = true
+    val isTermActive: Boolean = true,
+    /** Per-device opt-in for local class/exam reminder notifications. */
+    val notificationsEnabled: Boolean = false,
+    /** Minutes before class/exam start to remind; one of [REMINDER_LEAD_OPTIONS_MINUTES]. */
+    val reminderLeadMinutes: Int = 15
 )
+
+/** The only selectable lead times for class and day-of exam reminders. */
+val REMINDER_LEAD_OPTIONS_MINUTES: List<Int> = listOf(10, 15, 30)
+
+/** Any stored/imported value outside the allowed options falls back to 15 minutes. */
+fun normalizeReminderLeadMinutes(minutes: Int): Int {
+    return if (minutes in REMINDER_LEAD_OPTIONS_MINUTES) minutes else 15
+}
 
 private const val DATASTORE_NAME = "planner_user_prefs"
 
@@ -220,6 +233,28 @@ class PreferencesManager @Inject constructor(
         update { it[KEY_ABSENCE_LIMIT] = limit.coerceIn(0, 20) }
     }
 
+    fun setNotificationsEnabled(enabled: Boolean) {
+        update { it[KEY_NOTIFICATIONS_ENABLED] = enabled }
+    }
+
+    /** Accepts only 10, 15 or 30 minutes; anything else normalizes to 15. */
+    fun setReminderLeadMinutes(minutes: Int) {
+        update { it[KEY_REMINDER_LEAD_MINUTES] = normalizeReminderLeadMinutes(minutes) }
+    }
+
+    /**
+     * One durable snapshot read for non-UI callers (AlarmManager receivers and
+     * widgets), instead of racing a StateFlow's initial default value.
+     */
+    suspend fun currentPreferences(): UserPreferences {
+        return dataStore.data
+            .catch { e ->
+                if (e is IOException) emit(emptyPreferences()) else throw e
+            }
+            .first()
+            .toUserPreferences()
+    }
+
     /**
      * Marks the current term as finished. Suspends until the flag is durable so
      * the caller can do it only after the archive transaction succeeded.
@@ -249,6 +284,35 @@ class PreferencesManager @Inject constructor(
     }
 
     /**
+     * Applies a full backup's preferences atomically. Every user-editable key
+     * is overwritten with the same normalization the individual setters use;
+     * [KEY_LAST_PROMPTED_UPDATE_VERSION] is deliberately left untouched so a
+     * restore never re-arms the update prompt on this device.
+     */
+    suspend fun restorePreferences(preferences: UserPreferences) {
+        dataStore.edit { prefs ->
+            prefs[KEY_THEME] = preferences.theme.id
+            prefs[KEY_THEME_MODE] = preferences.themeMode.id
+            prefs[KEY_STUDENT_NAME] = preferences.studentName.trim()
+            prefs[KEY_MAJOR] = preferences.major.trim()
+            prefs[KEY_SEMESTER_NAME] =
+                preferences.semesterName.trim().ifBlank { DEFAULT_SEMESTER }
+            prefs[KEY_CREDIT_TARGET] = preferences.creditTarget.coerceIn(10, 30)
+            prefs[KEY_SHOW_THURSDAY] = preferences.showThursday
+            prefs[KEY_DENSITY] = preferences.timetableDensity.id
+            val start = preferences.semesterStartEpochDay
+            if (start == null) prefs.remove(KEY_SEMESTER_START_EPOCH_DAY)
+            else prefs[KEY_SEMESTER_START_EPOCH_DAY] = start
+            prefs[KEY_FIRST_WEEK_IS_ODD] = preferences.firstWeekIsOdd
+            prefs[KEY_ABSENCE_LIMIT] = preferences.absenceLimit.coerceIn(0, 20)
+            prefs[KEY_TERM_ACTIVE] = preferences.isTermActive
+            prefs[KEY_NOTIFICATIONS_ENABLED] = preferences.notificationsEnabled
+            prefs[KEY_REMINDER_LEAD_MINUTES] =
+                normalizeReminderLeadMinutes(preferences.reminderLeadMinutes)
+        }
+    }
+
+    /**
      * Restores every preference to its default. Only the "update prompt was
      * already shown" marker is kept, so resetting the profile does not show
      * the same release notification again.
@@ -267,6 +331,8 @@ class PreferencesManager @Inject constructor(
             prefs.remove(KEY_FIRST_WEEK_IS_ODD)
             prefs.remove(KEY_ABSENCE_LIMIT)
             prefs.remove(KEY_TERM_ACTIVE)
+            prefs.remove(KEY_NOTIFICATIONS_ENABLED)
+            prefs.remove(KEY_REMINDER_LEAD_MINUTES)
         }
     }
 
@@ -314,7 +380,11 @@ class PreferencesManager @Inject constructor(
             semesterStartEpochDay = this[KEY_SEMESTER_START_EPOCH_DAY],
             firstWeekIsOdd = this[KEY_FIRST_WEEK_IS_ODD] ?: true,
             absenceLimit = this[KEY_ABSENCE_LIMIT] ?: 3,
-            isTermActive = this[KEY_TERM_ACTIVE] ?: true
+            isTermActive = this[KEY_TERM_ACTIVE] ?: true,
+            notificationsEnabled = this[KEY_NOTIFICATIONS_ENABLED] ?: false,
+            reminderLeadMinutes = normalizeReminderLeadMinutes(
+                this[KEY_REMINDER_LEAD_MINUTES] ?: 15
+            )
         )
     }
 
@@ -332,6 +402,8 @@ class PreferencesManager @Inject constructor(
         private val KEY_FIRST_WEEK_IS_ODD = booleanPreferencesKey("first_week_is_odd")
         private val KEY_ABSENCE_LIMIT = intPreferencesKey("absence_limit")
         private val KEY_TERM_ACTIVE = booleanPreferencesKey("term_active")
+        private val KEY_NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
+        private val KEY_REMINDER_LEAD_MINUTES = intPreferencesKey("reminder_lead_minutes")
         private val KEY_LAST_PROMPTED_UPDATE_VERSION =
             stringPreferencesKey("last_prompted_update_version")
         // NOTE: the old "release_clean_courses_v1" marker was removed in v2.5.0.

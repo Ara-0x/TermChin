@@ -50,6 +50,10 @@ interface AcademicTermDao {
     @Query("SELECT * FROM archived_courses WHERE termId = :termId ORDER BY name ASC, code ASC")
     suspend fun getArchivedCoursesWithSessionsOnce(termId: Long): List<ArchivedCourseWithSessions>
 
+    /** Full-restore helper. Cascades to archived courses and their sessions. */
+    @Query("DELETE FROM academic_terms")
+    suspend fun deleteAllTerms()
+
     @Query("SELECT COUNT(*) FROM academic_terms")
     suspend fun getTermCount(): Int
 

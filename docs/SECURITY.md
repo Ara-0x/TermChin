@@ -114,16 +114,16 @@ Two consequences remain, and neither can be undone retroactively:
 
 **One-time reinstall.** Because the signing identity changed, Android refuses
 to install 2.6.0 (or any later build) over a release signed with the retired key
-(`INSTALL_FAILED_UPDATE_INCOMPATIBLE`). The upgrade requires: export a backup
-from the app, uninstall, install the new APK, re-import the backup. Builds
-signed with the *current* key update normally afterwards.
+(`INSTALL_FAILED_UPDATE_INCOMPATIBLE`). The upgrade requires: create a full ZIP
+backup from the app, uninstall, install the new APK, restore the ZIP backup.
+Builds signed with the *current* key update normally afterwards.
 
 **This is not "100% secure".** Rotation removes the ongoing exposure for future
 releases; it cannot un-publish a key that was already public.
 
 ## Data & Privacy
 
-- **Two documented permissions, both narrow.** TermChin declares exactly two
+- **Four documented permissions, each narrow.** TermChin declares exactly four
   capability permissions, and a CI gate re-checks them on the **built APK**
   (`aapt dump permissions`), failing the build if anything else appears:
   - `android.permission.INTERNET` — one unauthenticated HTTPS `GET` to
@@ -138,9 +138,24 @@ releases; it cannot un-publish a key that was already public.
     installer API directly, the system confirmation screen is always shown, and
     Android additionally requires the user to allow "install unknown apps" for
     TermChin in Settings before the hand-off can succeed.
+  - `android.permission.POST_NOTIFICATIONS` — Android 13+ runtime permission,
+    requested only when the student turns on class/exam reminders in Settings
+    (never at launch). Reminders are generated and posted locally with
+    `AlarmManager` + `NotificationManager`; no data leaves the device.
+  - `android.permission.RECEIVE_BOOT_COMPLETED` — lets the app restore its
+    local reminder alarms after reboot, app update, or clock/time-zone changes
+    (Android drops alarms on those events). The receiver reads only local
+    preference/enrollment data and sends nothing.
 
   No location, storage, contacts, camera or other device access exists. Every
   other feature of the app is offline.
+- **Opening HTML/MHT files adds no permission.** `MainActivity` declares
+  `ACTION_VIEW` filters for local `content://`/`file://` HTML/MHTML files so
+  Android's "Open with" chooser can hand a saved portal page to TermChin (and
+  `singleTop` drops a duplicate import on re-launch). Remote `http(s)` links are
+  not matched. The app reads only the URI the user explicitly chose, under the
+  sender's temporary read grant; it copies nothing else and requests no storage
+  permission.
 - **The update download is bounded and verified before the installer sees it.**
   Bytes are fetched only over HTTPS from GitHub-controlled hosts (every redirect
   is re-validated, so a `302` cannot downgrade the scheme or redirect to a
@@ -164,19 +179,32 @@ releases; it cannot un-publish a key that was already public.
   contains `android:allowBackup="false"`. Android Auto Backup and
   device-to-device transfer therefore never copy the app's data to a cloud
   account or another device; the only backup mechanism is the app's own
-  **Settings → Export JSON**, saved wherever the user chooses.
+  **Settings → پشتیبان ZIP**, saved wherever the user chooses through the
+  system file picker.
 - **What is stored locally:** course catalog and enrollments, weekly schedule,
-  documents metadata and preferences (Room + DataStore, both app-private
-  internal storage).
-- **Attached files are not copied by TermChin.** A document attachment points
-  at a file the user selected through Android's storage picker; the file stays
-  where the user put it.
+  documents metadata, passed courses, attendance, finished-term archives and
+  preferences (Room + DataStore, both app-private internal storage), plus
+  attachment copies restored from a full backup.
+- **Attached files normally stay where the user put them.** A document
+  attachment points at a file the user selected through Android's storage
+  picker, and the app reads it only when the user opens it or exports a backup.
+  When creating a full ZIP backup, readable attachments are copied into the
+  archive; if a file is gone or its permission was revoked, the backup skips
+  the bytes but keeps the document metadata. Restoring a ZIP writes included
+  attachments into app-private `filesDir/backup_attachments/`, served through
+  the existing non-exported `FileProvider` with per-URI read grants. Backup
+  reading enforces entry/size caps, validates format/version/ids/enums and
+  rejects duplicate or dangling references, so a malicious ZIP cannot exhaust
+  memory or wipe data on parse failure; the database replacement itself runs
+  in one Room transaction and rolls back on any error.
 - **No data is deleted automatically.** The database is only cleared through
-  the explicit "حذف همهٔ اطلاعات" action in Settings. Room schema changes always
-  ship a migration; destructive migrations are forbidden.
-- **Restoring a backup is additive.** Re-importing the same JSON/CSV updates
-  existing rows instead of duplicating them, so a restore cannot silently
-  multiply data.
+  explicit user actions in Settings (selective cleanup or confirming a full ZIP
+  restore). Room schema changes always ship a migration; destructive
+  migrations are forbidden.
+- **Legacy JSON/CSV import is additive.** Re-importing the same JSON/CSV
+  updates existing rows instead of duplicating them, so a legacy import cannot
+  silently multiply data. Full ZIP restore is deliberately different: after
+  showing the archive counts it atomically replaces every table and preference.
 
 ## Verifying a release APK
 
@@ -189,8 +217,9 @@ apksigner verify --print-certs TermChin-vX.Y.Z.apk | grep 'SHA-256 digest'
 # 2) version must match what the release claims
 aapt dump badging TermChin-vX.Y.Z.apk | grep -E "versionCode|versionName"
 
-# 3) exactly two permissions (INTERNET + install hand-off) and no OS backup
-aapt dump permissions TermChin-vX.Y.Z.apk | grep -vE 'INTERNET|REQUEST_INSTALL_PACKAGES'
+# 3) exactly four permissions (INTERNET + install hand-off + notifications +
+#    boot reschedule) and no OS backup
+aapt dump permissions TermChin-vX.Y.Z.apk | grep -vE 'INTERNET|REQUEST_INSTALL_PACKAGES|POST_NOTIFICATIONS|RECEIVE_BOOT_COMPLETED'
 aapt dump xmltree TermChin-vX.Y.Z.apk AndroidManifest.xml | grep allowBackup
 
 # 4) no signing material may ever be tracked in this repository
@@ -199,7 +228,8 @@ git ls-files | grep -Ei '\.(jks|keystore|b64|base64)$|(^|/)debug\.keystore'
 
 Expected: (1) `0d38aa65…adda0`; (2) a `versionName` matching the release tag;
 (3) the `grep -vE …` command prints **nothing** (no permission other than
-`INTERNET` and `REQUEST_INSTALL_PACKAGES`) and the `allowBackup` line ends with
+`INTERNET`, `REQUEST_INSTALL_PACKAGES`, `POST_NOTIFICATIONS` and
+`RECEIVE_BOOT_COMPLETED`) and the `allowBackup` line ends with
 `(type 0x12)0x0`; (4) prints **nothing**. The `sha256:…` digest GitHub
 shows for a release asset must also equal `sha256sum <file>.apk` — the same
 digest the in-app downloader enforces before it offers to install.

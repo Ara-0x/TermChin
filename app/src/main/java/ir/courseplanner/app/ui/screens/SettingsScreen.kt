@@ -1,8 +1,10 @@
 package ir.courseplanner.app.ui.screens
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
-import android.provider.OpenableColumns
+import android.os.Build
 import android.view.View
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -45,6 +47,7 @@ import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Remove
@@ -108,18 +111,23 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ir.courseplanner.app.BuildConfig
+import ir.courseplanner.app.data.backup.BackupArchive
 import ir.courseplanner.app.data.importer.CourseImporter
 import ir.courseplanner.app.data.importer.ImportItem
 import ir.courseplanner.app.data.importer.ImportSectionItem
+import ir.courseplanner.app.data.importer.PortalFileReader
 import ir.courseplanner.app.data.model.ClassSession
 import ir.courseplanner.app.data.model.CourseWithSections
 import ir.courseplanner.app.data.preferences.AppColorTheme
+import ir.courseplanner.app.data.preferences.REMINDER_LEAD_OPTIONS_MINUTES
 import ir.courseplanner.app.data.preferences.ThemeMode
 import ir.courseplanner.app.data.preferences.TimetableDensity
 import ir.courseplanner.app.engine.OptimizationPreference
 import ir.courseplanner.app.engine.ScheduleEngine
+import ir.courseplanner.app.notifications.ReminderNotifications
 import ir.courseplanner.app.ui.CoursePlannerViewModel
 import ir.courseplanner.app.ui.components.AdvancedDeleteDialog
 import ir.courseplanner.app.ui.components.PageHeader
@@ -322,9 +330,6 @@ private fun SettingsQuickNav(onJump: (Int) -> Unit) {
     }
 }
 
-/** Byte cap for the portal picker: single-file (.mht) archives embed images. */
-private const val MAX_IMPORT_BYTES = 24_000_000
-
 /**
  * Reads user-selected text without letting a huge file block the app.
  *
@@ -347,44 +352,6 @@ private fun readImportText(context: Context, uri: Uri): String {
             builder.append(buffer, 0, read)
         }
         builder.toString()
-    }
-}
-
-/**
- * Byte twin of [readImportText] for the portal picker: MHTML (.mht) archives
- * are multipart MIME, so decoding the file as UTF-8 text first would corrupt
- * binary parts and the transfer-decoding step ([MhtHtmlExtractor]). Returns
- * raw bytes; the ViewModel sniffs the format and picks the decoder.
- *
- * Throws exactly like [readImportText] when the content cannot be opened.
- */
-private fun readImportBytes(context: Context, uri: Uri): ByteArray {
-    val stream = context.contentResolver.openInputStream(uri)
-        ?: throw java.io.IOException("input stream unavailable for $uri")
-    return stream.use { input ->
-        val out = java.io.ByteArrayOutputStream(65536)
-        val buffer = ByteArray(8192)
-        var total = 0
-        while (true) {
-            val read = input.read(buffer)
-            if (read < 0) break
-            total += read
-            require(total <= MAX_IMPORT_BYTES) { "فایل انتخاب‌شده بزرگ‌تر از حد مجاز است." }
-            out.write(buffer, 0, read)
-        }
-        out.toByteArray()
-    }
-}
-
-/** Display name of a picked document (best effort; never throws). */
-private fun queryDisplayName(context: Context, uri: Uri): String? {
-    return try {
-        context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
-        }
-    } catch (_: Exception) {
-        null
     }
 }
 
@@ -412,6 +379,7 @@ fun SettingsScreen(
     val dataCounts by viewModel.dataCounts.collectAsStateWithLifecycle()
     val userMessage by viewModel.userMessage.collectAsStateWithLifecycle()
     val isErrorMessage by viewModel.isErrorMessage.collectAsStateWithLifecycle()
+    val pendingBackupRestore by viewModel.pendingBackupRestore.collectAsStateWithLifecycle()
     // ترجیحات انتخاب واحد: منبع state واحد مشترک با صفحه برنامه‌ساز.
     val optimizationPref by viewModel.optimizationPreference.collectAsStateWithLifecycle()
 
@@ -437,9 +405,9 @@ fun SettingsScreen(
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch(Dispatchers.IO) {
-            val displayName = queryDisplayName(context, uri)
+            val displayName = PortalFileReader.displayName(context, uri)
             val bytes = try {
-                readImportBytes(context, uri)
+                PortalFileReader.readBytes(context, uri)
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     portalFileName = displayName
@@ -463,7 +431,7 @@ fun SettingsScreen(
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch(Dispatchers.IO) {
-            val displayName = queryDisplayName(context, uri)
+            val displayName = PortalFileReader.displayName(context, uri)
             val content = try {
                 readImportText(context, uri)
             } catch (e: Exception) {
@@ -482,7 +450,7 @@ fun SettingsScreen(
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch(Dispatchers.IO) {
-            val displayName = queryDisplayName(context, uri)
+            val displayName = PortalFileReader.displayName(context, uri)
             val content = try {
                 readImportText(context, uri)
             } catch (e: Exception) {
@@ -494,6 +462,30 @@ fun SettingsScreen(
                 else viewModel.importData(content, isJson = false, clearExisting = false)
             }
         }
+    }
+
+    // Full backup archive: CreateDocument writes one ZIP containing every DB
+    // table, all preferences and readable document attachments.
+    val zipBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri != null) viewModel.exportBackupZip(uri)
+    }
+
+    // Restore picker: accept any file so .zip files served with a generic MIME
+    // type still reach BackupCodec, which performs the actual validation.
+    val zipRestorePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) viewModel.prepareBackupRestore(uri)
+    }
+
+    // Runtime POST_NOTIFICATIONS (Android 13+): asked only when the student
+    // turns reminders on, never at app launch. Denial leaves the switch off.
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) viewModel.setNotificationsEnabled(true)
     }
 
     val scrollState = rememberScrollState()
@@ -1051,6 +1043,128 @@ fun SettingsScreen(
         }
 
 
+        // یادآوری‌ها و ویجت‌ها: یادآوری کلاس و امتحان + راهنمای ویجت صفحه اصلی
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_section_notifications"),
+            shape = TermChinDesign.CardShape,
+            color = MaterialTheme.colorScheme.surface,
+            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                SettingsCategoryTitle(
+                    icon = Icons.Default.Notifications,
+                    title = "یادآوری‌ها و ویجت"
+                )
+                Text(
+                    text = "یادآوری کلاس‌ها و امتحان‌ها فقط روی همین دستگاه و بدون اینترنت نمایش داده می‌شود.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp)
+                    ) {
+                        Text(
+                            text = "یادآوری کلاس و امتحان",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "پیش از شروع کلاس و امتحان، و شب قبل از امتحان اطلاع بده",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = preferences.notificationsEnabled,
+                        onCheckedChange = { enabled ->
+                            if (!enabled) {
+                                viewModel.setNotificationsEnabled(false)
+                            } else {
+                                val needsRuntimePermission =
+                                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                        ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.POST_NOTIFICATIONS
+                                        ) != PackageManager.PERMISSION_GRANTED
+                                if (needsRuntimePermission) {
+                                    notificationPermissionLauncher.launch(
+                                        Manifest.permission.POST_NOTIFICATIONS
+                                    )
+                                } else {
+                                    viewModel.setNotificationsEnabled(true)
+                                }
+                            }
+                        },
+                        modifier = Modifier.testTag("notifications_switch")
+                    )
+                }
+
+                if (preferences.notificationsEnabled &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    !ReminderNotifications.hasNotificationPermission(context)
+                ) {
+                    Text(
+                        text = "اجازهٔ نمایش اعلان‌ها برای ترم‌چین در تنظیمات سیستم فعال نیست؛ تا فعال نشود یادآوری‌ها نمایش داده نمی‌شوند.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+
+                Text(
+                    text = "زمان یادآوری پیش از شروع کلاس یا امتحان:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    REMINDER_LEAD_OPTIONS_MINUTES.forEach { minutes ->
+                        val selected = preferences.reminderLeadMinutes == minutes
+                        FilterChip(
+                            selected = selected,
+                            onClick = { viewModel.setReminderLeadMinutes(minutes) },
+                            label = {
+                                Text(
+                                    text = "${JalaliDate.toFaDigits(minutes)} دقیقه",
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                )
+                            },
+                            modifier = Modifier.testTag("reminder_lead_${minutes}_chip"),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        )
+                    }
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+
+                Text(
+                    text = "ویجت صفحهٔ اصلی: «ترم‌چین — کلاس بعدی» (ساعت و نام درس بعدی) و «ترم‌چین — برنامه امروز» (فهرست کلاس‌های امروز). برای افزودن، روی صفحهٔ اصلی گوشی نگه دارید و از بخش «ویجت‌ها» یکی را انتخاب کنید.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("widget_hint_text")
+                )
+            }
+        }
+
         // مدیریت داده‌ها — ورود، پشتیبان و پاک‌سازی در یک گروه روشن.
         SettingsGroupHeader(
             title = "مدیریت داده‌ها",
@@ -1165,7 +1279,7 @@ fun SettingsScreen(
                         listOf(
                             "۱. در مرورگر وارد پرتال دانشگاه شوید و صفحهٔ «دروس ارائه‌شدهٔ ترم» را باز کنید.",
                             "۲. از منوی سه‌نقطهٔ مرورگر، دکمهٔ دانلود (فلش رو به پایین، بالای منو) را بزنید.",
-                            "۳. همین‌جا «ورود فایل HTML/MHT پرتال» را بزنید و فایل دانلودشده را انتخاب کنید."
+                            "۳. فایل ذخیره‌شده را در فایل‌منیجر لمس کنید و «باز کردن با ترم‌چین» (Open with TermChin) را انتخاب کنید؛ یا همین‌جا «ورود فایل HTML/MHT پرتال» را بزنید و فایل را انتخاب کنید."
                         ).forEach { step ->
                             Text(
                                 text = step,
@@ -1227,10 +1341,57 @@ fun SettingsScreen(
                     title = "خروجی و پشتیبان"
                 )
                 Text(
-                    text = "از دروس و گروه‌ها خروجی JSON یا CSV بگیرید. جزوات و فایل‌های پیوست در این خروجی‌ها قرار نمی‌گیرند.",
+                    text = "برای پشتیبان‌گیری کامل (دروس، برنامه، جزوات و پیوست‌ها، سوابق، ترم‌های پایان‌یافته و تنظیمات) از «پشتیبان ZIP» استفاده کنید. خروجی JSON یا CSV فقط کاتالوگ دروس و گروه‌ها را بدون فایل‌های پیوست ذخیره می‌کند.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SettingsSoftButton(
+                        onClick = {
+                            zipBackupLauncher.launch(
+                                "TermChin-backup-${BuildConfig.VERSION_NAME}.zip"
+                            )
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("backup_zip_button"),
+                        height = 44.dp,
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    ) {
+                        Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            "پشتیبان ZIP",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    SettingsSoftButton(
+                        onClick = { zipRestorePicker.launch("*/*") },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("restore_zip_button"),
+                        height = 44.dp
+                    ) {
+                        Icon(Icons.Default.FileUpload, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            "بازیابی ZIP",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1529,6 +1690,16 @@ MATH101,ریاضی ۱,علوم پایه,3,01,دکتر حسنی,40,1403/10/20,08:
         )
     }
 
+    // Full ZIP restore confirmation: opened only after the picked archive was
+    // read and validated. Nothing in the database changes until confirm.
+    pendingBackupRestore?.let { archive ->
+        BackupRestoreConfirmDialog(
+            archive = archive,
+            onDismiss = { viewModel.cancelBackupRestore() },
+            onConfirm = { viewModel.confirmBackupRestore() }
+        )
+    }
+
     // Edit Student Profile Dialog (identity only: semester start lives in
     // «برنامه هفتگی» with its own dedicated dialog below).
     if (showEditProfileDialog) {
@@ -1661,6 +1832,103 @@ internal fun ExportTextDialog(
                     }
                 }
             }
+        )
+    }
+}
+
+@Composable
+internal fun BackupRestoreConfirmDialog(
+    archive: BackupArchive,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    val counts = archive.manifest.counts
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("restore_backup_dialog"),
+        title = {
+            Text(
+                text = "بازیابی کامل از فایل پشتیبان",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "با تأیید، تمام داده‌های فعلی برنامه با محتوای این فایل ZIP جایگزین می‌شوند. این عملیات قابل بازگشت نیست.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = TermChinDesign.RowShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        BackupCountLine("دروس", counts.courses)
+                        BackupCountLine("گروه‌ها", counts.sections)
+                        BackupCountLine("جلسات", counts.sessions)
+                        BackupCountLine("جزوات", counts.documents)
+                        BackupCountLine("پیوست‌ها", counts.attachments)
+                        BackupCountLine("دروس پاس‌شده", counts.passedCourses)
+                        BackupCountLine("حضور و غیاب", counts.attendanceRecords)
+                        BackupCountLine("ترم‌های پایان‌یافته", counts.academicTerms)
+                    }
+                }
+                if (archive.manifest.appVersion.isNotBlank()) {
+                    Text(
+                        text = "ساخته‌شده با نسخهٔ ${JalaliDate.toFaDigits(archive.manifest.appVersion)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                modifier = Modifier.testTag("restore_backup_confirm_button"),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError
+                )
+            ) {
+                Text("جای‌گزینی داده‌ها")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("restore_backup_cancel_button")
+            ) {
+                Text("انصراف")
+            }
+        }
+    )
+}
+
+@Composable
+private fun BackupCountLine(label: String, value: Int) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = JalaliDate.toFaDigits(value.toString()),
+            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onSurface
         )
     }
 }

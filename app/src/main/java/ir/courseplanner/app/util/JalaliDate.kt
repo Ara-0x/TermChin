@@ -187,6 +187,24 @@ object JalaliDate {
         return (Math.floorMod(epochDay + 5, 7)).toInt()
     }
 
+    /** Gregorian civil date (year, 1-based month, 1-based day). */
+    data class CivilDate(val year: Int, val month: Int, val day: Int)
+
+    /** Epoch day -> Gregorian date (Hinnant civil_from_days) for local-clock math. */
+    fun civilFromEpochDay(epochDay: Long): CivilDate {
+        val z = epochDay + 719468L
+        val era = (if (z >= 0L) z else z - 146096L) / 146097L
+        val doe = (z - era * 146097L).toInt()
+        val yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+        val y = yoe.toLong() + era * 400L
+        val doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+        val mp = (5 * doy + 2) / 153
+        val d = doy - (153 * mp + 2) / 5 + 1
+        val m = mp + (if (mp < 10) 3 else -9)
+        val year = y + (if (m <= 2) 1 else 0)
+        return CivilDate(year.toInt(), m, d)
+    }
+
     /** Howard Hinnant's days_from_civil — Gregorian date to epoch day. */
     internal fun daysFromCivil(y: Int, m: Int, d: Int): Long {
         val yy = if (m <= 2) y - 1 else y

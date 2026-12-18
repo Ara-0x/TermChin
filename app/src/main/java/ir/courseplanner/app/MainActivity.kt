@@ -1,5 +1,6 @@
 package ir.courseplanner.app
 
+import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
@@ -46,7 +47,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
+import ir.courseplanner.app.data.importer.PortalFileIntent
+import ir.courseplanner.app.data.importer.PortalFileReader
 import ir.courseplanner.app.data.preferences.ThemeMode
 import ir.courseplanner.app.ui.AppDestination
 import ir.courseplanner.app.ui.CoursePlannerViewModel
@@ -66,7 +70,10 @@ import ir.courseplanner.app.ui.theme.MyApplicationTheme
 import ir.courseplanner.app.update.UpdateDownloadState
 import ir.courseplanner.app.update.UpdateInstaller
 import ir.courseplanner.app.update.downloadInBrowser
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * One motion curve for the whole shell: a strong ease-out that starts quickly
@@ -82,6 +89,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Only the fresh launch intent is handled here: a configuration change
+        // recreates the activity with the same ACTION_VIEW intent and must not
+        // import the file a second time.
+        if (savedInstanceState == null) {
+            handlePortalOpenIntent(intent)
+        }
         setContent {
             val preferences by viewModel.userPreferences.collectAsStateWithLifecycle()
             val systemDark = isSystemInDarkTheme()
@@ -113,6 +126,40 @@ class MainActivity : ComponentActivity() {
                         CoursePlannerApp(viewModel = viewModel)
                     }
                 }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handlePortalOpenIntent(intent)
+    }
+
+    /**
+     * Handles "Open with TermChin" for a saved portal HTML/MHTML file: reads
+     * the granted URI off the main thread and feeds it through the exact same
+     * import pipeline (and error messages) as the Settings file picker.
+     */
+    private fun handlePortalOpenIntent(intent: Intent?) {
+        val uri = PortalFileIntent.extractPortalUri(intent) ?: return
+        lifecycleScope.launch {
+            val app = applicationContext
+            val displayName = withContext(Dispatchers.IO) {
+                PortalFileReader.displayName(app, uri)
+            }
+            val bytes = try {
+                withContext(Dispatchers.IO) { PortalFileReader.readBytes(app, uri) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                viewModel.reportImportFileReadFailed(e.toString(), displayName)
+                return@launch
+            }
+            if (bytes.isEmpty()) {
+                viewModel.reportImportFileEmpty(displayName)
+            } else {
+                viewModel.importPortalBytes(bytes, displayName, clearExisting = false)
             }
         }
     }
@@ -181,6 +228,7 @@ fun CoursePlannerApp(viewModel: CoursePlannerViewModel) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 canInstallUpdates = UpdateInstaller.canInstall(updateContext)
+                viewModel.refreshScheduleSurfaces()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)

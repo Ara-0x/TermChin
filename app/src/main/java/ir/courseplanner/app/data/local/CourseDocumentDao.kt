@@ -17,6 +17,10 @@ interface CourseDocumentDao {
     @Query("SELECT * FROM course_documents WHERE course_id = :courseId ORDER BY isBookmarked DESC, createdAt DESC")
     fun getDocumentsByCourse(courseId: Long): Flow<List<CourseDocument>>
 
+    /** One-shot snapshot used by the full ZIP backup. */
+    @Query("SELECT * FROM course_documents ORDER BY id ASC")
+    suspend fun getAllDocumentsOnce(): List<CourseDocument>
+
     @Query("SELECT * FROM course_documents WHERE id = :id")
     suspend fun getDocumentById(id: Long): CourseDocument?
 
