@@ -811,7 +811,8 @@ class CourseRepository(
             documents = documentDao.getAllDocumentsOnce(),
             passedCourses = passedCourseDao.getAllPassedCoursesOnce(),
             attendanceRecords = attendanceDao.getAllAttendanceOnce(),
-            academicTerms = academicTermDao.getAllTermsOnce()
+            academicTerms = academicTermDao.getAllTermsOnce(),
+            plannerConstraints = getPlannerConstraintsOnce()
         )
     }
 
@@ -833,6 +834,7 @@ class CourseRepository(
     ) {
         val courseIds = mutableSetOf<Long>()
         val sectionIds = mutableSetOf<Long>()
+        val sectionOwnerCourse = mutableMapOf<Long, Long>()
         for (courseWithSections in data.courses) {
             val courseId = courseWithSections.course.id
             if (courseId <= 0L || !courseIds.add(courseId)) {
@@ -843,6 +845,7 @@ class CourseRepository(
                 if (sectionId <= 0L || !sectionIds.add(sectionId)) {
                     throw BackupFormatException("شناسهٔ گروه تکراری یا نامعتبر در پشتیبان: $sectionId")
                 }
+                sectionOwnerCourse[sectionId] = courseId
             }
         }
         val documentIds = mutableSetOf<Long>()
@@ -873,6 +876,7 @@ class CourseRepository(
             sectionDao.deleteAllSections()
             courseDao.deleteAllCourses()
             passedCourseDao.deleteAllPassedCourses()
+            plannerConstraintDao.deleteAllConstraints()
 
             val courseIdMap = mutableMapOf<Long, Long>()
             val sectionIdMap = mutableMapOf<Long, Long>()
@@ -948,6 +952,21 @@ class CourseRepository(
                     }
                 }
             }
+
+            // Locked group references are remapped through the same old→new
+            // course/section maps as every other reference in the archive.
+            val remappedLockedGroups = mutableMapOf<Long, Long>()
+            for ((oldCourseId, oldSectionId) in data.plannerConstraints.lockedGroups) {
+                if (sectionOwnerCourse[oldSectionId] != oldCourseId) continue
+                val newCourseId = courseIdMap[oldCourseId] ?: continue
+                val newSectionId = sectionIdMap[oldSectionId] ?: continue
+                remappedLockedGroups[newCourseId] = newSectionId
+            }
+            plannerConstraintDao.upsertConstraints(
+                PlannerConstraintsJson.toEntity(
+                    data.plannerConstraints.copy(lockedGroups = remappedLockedGroups)
+                )
+            )
         }
     }
 
