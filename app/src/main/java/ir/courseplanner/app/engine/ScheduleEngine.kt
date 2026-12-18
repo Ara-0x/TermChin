@@ -62,8 +62,14 @@ data class ScoreComponent(
 /** One selected course as seen by the generator (name kept for user-facing reports). */
 data class GeneratorCourse(
     val courseName: String,
-    val sections: List<SectionWithDetails>
-)
+    val sections: List<SectionWithDetails>,
+    /** Stable course id used by [PlannerConstraints.lockedGroups]. */
+    val courseId: Long = 0L
+) {
+    /** Legacy callers without an explicit id can still use section.course.id. */
+    val resolvedCourseId: Long
+        get() = courseId.takeIf { it > 0L } ?: sections.firstOrNull()?.course?.id ?: 0L
+}
 
 /** Full outcome of a generation run — never silently drops a course. */
 data class ScheduleSearchResult(
@@ -74,7 +80,9 @@ data class ScheduleSearchResult(
     /** True when the leaf cap stopped the search early (best-so-far is kept). */
     val truncated: Boolean,
     /** Selected courses that had zero usable sections and were reported, not dropped. */
-    val skippedCourses: List<String>
+    val skippedCourses: List<String>,
+    /** Structured explanation for courses emptied by hard constraints. */
+    val constraintRemovals: List<CourseConstraintRemoval> = emptyList()
 ) {
     /**
      * True only when EVERY selected course got a usable section.
@@ -250,6 +258,95 @@ object ScheduleEngine {
             .thenBy { scored -> scored.schedule.sumOf { sec -> sec.section.id } }
 
     /**
+     * Pure hard pre-filter (rules 1–3) run BEFORE search so the candidate
+     * space shrinks without changing the node/leaf ceiling semantics.
+     *
+     * - locked group: only the locked section id survives for that course;
+     * - banned instructor: matching normalized names are removed;
+     * - blocked slot: any session overlapping a valid blocked window is removed.
+     *
+     * Courses whose original sections were all removed are still kept with an
+     * empty section list so the caller can report them via [removals].
+     */
+    fun filterCandidates(
+        courses: List<GeneratorCourse>,
+        constraints: PlannerConstraints
+    ): CandidateFilterResult {
+        val normalizedBanned = constraints.bannedInstructors
+            .map(::normalizeInstructorName)
+            .filter { it.isNotBlank() }
+            .toSet()
+        val parsedBlocked = constraints.blockedSlots.filter { it.isValid }
+        val removals = mutableListOf<CourseConstraintRemoval>()
+        val filteredCourses = mutableListOf<GeneratorCourse>()
+
+        for (course in courses) {
+            if (course.sections.isEmpty()) {
+                filteredCourses.add(course)
+                continue
+            }
+            val resolvedId = course.resolvedCourseId
+            val lockedGroupId = constraints.lockedGroups[resolvedId]
+            if (normalizedBanned.isEmpty() && parsedBlocked.isEmpty() && lockedGroupId == null) {
+                filteredCourses.add(course)
+                continue
+            }
+
+            val kept = mutableListOf<SectionWithDetails>()
+            val removedTypes = linkedSetOf<PlannerConstraintType>()
+            var removedCount = 0
+            for (section in course.sections) {
+                val reasons = linkedSetOf<PlannerConstraintType>()
+                if (lockedGroupId != null && section.section.id != lockedGroupId) {
+                    reasons.add(PlannerConstraintType.LOCKED_GROUP)
+                }
+                if (normalizeInstructorName(section.instructor) in normalizedBanned) {
+                    reasons.add(PlannerConstraintType.BANNED_INSTRUCTOR)
+                }
+                if (parsedBlocked.any { slot -> sectionMatchesBlockedSlot(section, slot) }) {
+                    reasons.add(PlannerConstraintType.BLOCKED_SLOT)
+                }
+                if (reasons.isEmpty()) {
+                    kept.add(section)
+                } else {
+                    removedCount++
+                    removedTypes.addAll(reasons)
+                }
+            }
+            if (kept.isEmpty()) {
+                removals.add(
+                    CourseConstraintRemoval(
+                        courseId = resolvedId,
+                        courseName = course.courseName,
+                        constraints = removedTypes.toSet(),
+                        removedCount = removedCount,
+                        totalCount = course.sections.size
+                    )
+                )
+            }
+            filteredCourses.add(course.copy(sections = kept))
+        }
+        return CandidateFilterResult(filteredCourses, removals)
+    }
+
+    private fun sectionMatchesBlockedSlot(
+        section: SectionWithDetails,
+        slot: BlockedSlot
+    ): Boolean {
+        val slotStart = slot.startMinutes ?: return false
+        val slotEnd = slot.endMinutes ?: return false
+        return section.sessions.any { session ->
+            session.dayOfWeek == slot.dayOfWeek &&
+                timesOverlap(
+                    session.startMinutes,
+                    session.endMinutes,
+                    slotStart,
+                    slotEnd
+                )
+        }
+    }
+
+    /**
      * Searches conflict-free schedules with branch & bound, keeping the best
      * top-K instead of the first-K in DFS order.
      *
@@ -265,12 +362,21 @@ object ScheduleEngine {
         courses: List<GeneratorCourse>,
         preference: OptimizationPreference = OptimizationPreference.BALANCED,
         topK: Int = 12,
-        maxLeaves: Int = 200_000
+        maxLeaves: Int = 200_000,
+        constraints: PlannerConstraints = PlannerConstraints()
     ): ScheduleSearchResult {
-        val skipped = courses.filter { it.sections.isEmpty() }.map { it.courseName }
-        val ordered = courses.filter { it.sections.isNotEmpty() }.sortedBy { it.sections.size }
+        val filtered = filterCandidates(courses, constraints)
+        val candidates = filtered.courses
+        val skipped = candidates.filter { it.sections.isEmpty() }.map { it.courseName }
+        val ordered = candidates.filter { it.sections.isNotEmpty() }.sortedBy { it.sections.size }
         if (ordered.isEmpty()) {
-            return ScheduleSearchResult(emptyList(), 0, false, skipped)
+            return ScheduleSearchResult(
+                emptyList(),
+                0,
+                false,
+                skipped,
+                constraintRemovals = filtered.removals
+            )
         }
 
         val top = mutableListOf<ScoredSchedule>()
@@ -278,6 +384,9 @@ object ScheduleEngine {
         var leaves = 0
         var truncated = false
         val current = mutableListOf<SectionWithDetails>()
+        val maxDays = constraints.maxDaysPerWeek
+        val usedDayCounts = mutableMapOf<Int, Int>()
+        var usedDayKinds = 0
 
         fun insertCandidate(scored: ScoredSchedule) {
             if (topK <= 0) return
@@ -299,7 +408,7 @@ object ScheduleEngine {
                     return
                 }
                 totalValid++
-                insertCandidate(evaluateSchedule(current.toList(), preference))
+                insertCandidate(evaluateSchedule(current.toList(), preference, constraints))
                 return
             }
             for (candidate in ordered[courseIndex].sections) {
@@ -312,9 +421,31 @@ object ScheduleEngine {
                     }
                 }
                 if (!hasConflict) {
+                    val candidateDays = if (maxDays != null) {
+                        candidate.sessions.map { it.dayOfWeek }.toSet()
+                    } else {
+                        emptySet()
+                    }
+                    val newDays = if (maxDays != null) {
+                        candidateDays.filter { (usedDayCounts[it] ?: 0) == 0 }
+                    } else {
+                        emptyList()
+                    }
+                    if (maxDays != null && usedDayKinds + newDays.size > maxDays) {
+                        continue
+                    }
                     current.add(candidate)
+                    for (day in candidateDays) {
+                        usedDayCounts[day] = (usedDayCounts[day] ?: 0) + 1
+                    }
+                    usedDayKinds += newDays.size
                     backtrack(courseIndex + 1)
                     current.removeAt(current.size - 1)
+                    for (day in candidateDays) {
+                        val remaining = (usedDayCounts[day] ?: 1) - 1
+                        if (remaining <= 0) usedDayCounts.remove(day) else usedDayCounts[day] = remaining
+                    }
+                    usedDayKinds -= newDays.size
                 }
             }
         }
@@ -324,7 +455,8 @@ object ScheduleEngine {
             ranked = markBest(top.sortedWith(rankingComparator)),
             totalValid = totalValid,
             truncated = truncated,
-            skippedCourses = skipped
+            skippedCourses = skipped,
+            constraintRemovals = filtered.removals
         )
     }
 
@@ -492,6 +624,8 @@ object ScheduleEngine {
     private const val DAY_DEDUCTION_PER_EXTRA_DAY = 6.0
     /** Every effective 08:00 session costs 4 points. */
     private const val EARLY_MORNING_DEDUCTION_PER_SESSION = 4.0
+    /** Soft preference: each selected group taught by a preferred instructor adds 5 points. */
+    private const val PREFERRED_INSTRUCTOR_BONUS_PER_GROUP = 5
 
     /**
      * Evaluates and scores a schedule based on user preferences.
@@ -514,7 +648,8 @@ object ScheduleEngine {
      */
     fun evaluateSchedule(
         schedule: List<SectionWithDetails>,
-        preference: OptimizationPreference = OptimizationPreference.BALANCED
+        preference: OptimizationPreference = OptimizationPreference.BALANCED,
+        constraints: PlannerConstraints = PlannerConstraints()
     ): ScoredSchedule {
         val allSessions = schedule.flatMap { it.sessions }
         val activeDays = allSessions.map { it.dayOfWeek }.toSet().size
@@ -586,7 +721,28 @@ object ScheduleEngine {
             )
         }
 
-        val rawScore = 100.0 + gapDelta + dayDelta + earlyDelta
+        // Soft constraint: preferred instructors add a bonus per selected group,
+        // recorded as its own breakdown row so peak scores can still clamp to 100.
+        val normalizedPreferred = constraints.preferredInstructors
+            .map(::normalizeInstructorName)
+            .filter { it.isNotBlank() }
+            .toSet()
+        val preferredGroupCount = if (normalizedPreferred.isEmpty()) {
+            0
+        } else {
+            schedule.count { normalizeInstructorName(it.instructor) in normalizedPreferred }
+        }
+        val preferredBonusDelta = preferredGroupCount * PREFERRED_INSTRUCTOR_BONUS_PER_GROUP
+        if (preferredBonusDelta != 0) {
+            breakdown.add(
+                ScoreComponent(
+                    "پاداش استاد ترجیحی ($preferredGroupCount گروه)",
+                    preferredBonusDelta
+                )
+            )
+        }
+
+        val rawScore = 100.0 + gapDelta + dayDelta + earlyDelta + preferredBonusDelta
         val rawScoreInt = rawScore.toInt()
         // Honest clamp: a terrible schedule scores 0, a perfect one 100. The
         // difference is recorded as its own row so the breakdown always adds up
@@ -639,9 +795,10 @@ object ScheduleEngine {
      */
     fun rankSchedules(
         schedules: List<List<SectionWithDetails>>,
-        preference: OptimizationPreference = OptimizationPreference.BALANCED
+        preference: OptimizationPreference = OptimizationPreference.BALANCED,
+        constraints: PlannerConstraints = PlannerConstraints()
     ): List<ScoredSchedule> {
-        val scoredList = schedules.map { evaluateSchedule(it, preference) }
+        val scoredList = schedules.map { evaluateSchedule(it, preference, constraints) }
         return markBest(scoredList.sortedWith(rankingComparator))
     }
 
