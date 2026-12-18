@@ -62,6 +62,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -69,9 +70,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ir.courseplanner.app.R
 import ir.courseplanner.app.engine.ScheduleEngine
+import ir.courseplanner.app.ui.components.ActiveConstraintChips
 import ir.courseplanner.app.ui.components.AttendanceSheet
+import ir.courseplanner.app.ui.components.ConstraintCountBadge
+import ir.courseplanner.app.ui.components.PlannerConstraintsSheet
 import ir.courseplanner.app.ui.components.TimetableItem
+import ir.courseplanner.app.ui.components.constraintRemovalLines
 import ir.courseplanner.app.engine.OptimizationPreference
 import ir.courseplanner.app.ui.AppDestination
 import ir.courseplanner.app.ui.CoursePlannerViewModel
@@ -92,16 +98,19 @@ fun ScheduleScreen(
     val isGenerating by viewModel.isGenerating.collectAsStateWithLifecycle()
     val isDark = isDarkTheme()
     val optimizationPref by viewModel.optimizationPreference.collectAsStateWithLifecycle()
+    val plannerConstraints by viewModel.plannerConstraints.collectAsStateWithLifecycle()
     val coursesWithSections by viewModel.coursesWithSections.collectAsStateWithLifecycle()
     val preferences by viewModel.userPreferences.collectAsStateWithLifecycle()
     val attendanceRecords by viewModel.attendanceRecords.collectAsStateWithLifecycle()
     var attendanceTarget by remember { mutableStateOf<TimetableItem?>(null) }
+    var showConstraintsSheet by remember { mutableStateOf(false) }
     val selectedCourses = coursesWithSections.filter { it.course.isSelectedForGeneration }
 
     val scrollState = rememberScrollState()
 
+    Box(modifier = modifier.fillMaxSize()) {
     Column(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
             .verticalScroll(scrollState)
             .padding(horizontal = 16.dp),
@@ -292,6 +301,46 @@ fun ScheduleScreen(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
+                    OutlinedButton(
+                        onClick = { showConstraintsSheet = true },
+                        shape = TermChinDesign.RowShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("planner_constraints_button")
+                    ) {
+                        Icon(
+                            Icons.Default.Tune,
+                            contentDescription = stringResource(R.string.planner_constraints_button_description),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.planner_constraints_button),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        ConstraintCountBadge(
+                            count = plannerConstraints.activeConstraintCount,
+                            modifier = Modifier.testTag("planner_constraints_button_badge")
+                        )
+                    }
+
+                    if (!plannerConstraints.isEmpty) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        ActiveConstraintChips(
+                            constraints = plannerConstraints,
+                            selectedCourses = selectedCourses,
+                            onRemoveBlockedSlot = viewModel::removeBlockedSlot,
+                            onClearLockedGroup = viewModel::clearLockedGroup,
+                            onSetInstructorBanned = viewModel::setInstructorBanned,
+                            onSetInstructorPreferred = viewModel::setInstructorPreferred,
+                            onSetMaxDaysPerWeek = viewModel::setMaxDaysPerWeek
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
                     Button(
                         onClick = { viewModel.runScheduleGenerator() },
                         // Disabled while searching: the previous result stays on
@@ -300,7 +349,6 @@ fun ScheduleScreen(
                         enabled = !isGenerating,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(46.dp)
                             .testTag("generate_schedules_button"),
                         shape = TermChinDesign.RowShape
                     ) {
@@ -309,7 +357,12 @@ fun ScheduleScreen(
                         Text(
                             if (isGenerating) "در حال محاسبهٔ برنامه…" else "ساخت و رتبه‌بندی برنامه‌های بهینه",
                             style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        ConstraintCountBadge(
+                            count = plannerConstraints.activeConstraintCount,
+                            modifier = Modifier.testTag("generate_schedules_badge")
                         )
                     }
                 }
@@ -322,7 +375,9 @@ fun ScheduleScreen(
             val count = scoredList.size
 
             if (count == 0) {
-                // No conflict-free schedules found
+                // No conflict-free schedules found; explain structured
+                // constraint removals per affected course when present.
+                val removalLines = constraintRemovalLines(generationState.constraintRemovals)
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = TermChinDesign.CardShape,
@@ -339,11 +394,20 @@ fun ScheduleScreen(
                             tint = MaterialTheme.colorScheme.error
                         )
                         Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = generationState.message ?: "هیچ ترکیبی بدون تداخل یافت نشد. گروه‌های بیشتری اضافه کنید یا درسی را تغییر دهید.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onErrorContainer
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = generationState.message ?: "هیچ ترکیبی بدون تداخل یافت نشد. گروه‌های بیشتری اضافه کنید یا درسی را تغییر دهید.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            removalLines.forEach { line ->
+                                Text(
+                                    text = "• $line",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                        }
                     }
                 }
             } else {
@@ -429,11 +493,19 @@ fun ScheduleScreen(
                             }
                         }
 
-                        // Skipped courses and search-cap notes are reported here, never hidden.
+                        // Skipped courses, constraint removals, and search-cap
+                        // notes are reported here, never hidden.
+                        val removalLines = constraintRemovalLines(generationState.constraintRemovals)
+                        val removalPrefix = stringResource(R.string.planner_constraints_removal_reason_prefix)
                         val noticeText = buildString {
                             if (generationState.skippedCourses.isNotEmpty()) {
                                 append("این دروس گروه قابل‌استفاده‌ای نداشتند و لحاظ نشدند: ")
                                 append(generationState.skippedCourses.joinToString("، "))
+                            }
+                            if (removalLines.isNotEmpty()) {
+                                if (isNotEmpty()) append(" ")
+                                append(removalPrefix)
+                                append(removalLines.joinToString("؛ "))
                             }
                             if (generationState.truncated) {
                                 if (isNotEmpty()) append(" ")
@@ -614,6 +686,28 @@ fun ScheduleScreen(
         }
 
         Spacer(modifier = Modifier.height(16.dp))
+    }
+
+    if (showConstraintsSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showConstraintsSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ) {
+            PlannerConstraintsSheet(
+                constraints = plannerConstraints,
+                selectedCourses = selectedCourses,
+                onAddBlockedSlot = viewModel::addBlockedSlot,
+                onRemoveBlockedSlot = viewModel::removeBlockedSlot,
+                onSetLockedGroup = viewModel::setLockedGroup,
+                onClearLockedGroup = viewModel::clearLockedGroup,
+                onSetInstructorBanned = viewModel::setInstructorBanned,
+                onSetInstructorPreferred = viewModel::setInstructorPreferred,
+                onSetMaxDaysPerWeek = viewModel::setMaxDaysPerWeek,
+                onClearAll = viewModel::clearPlannerConstraints,
+                onDismiss = { showConstraintsSheet = false }
+            )
+        }
+    }
     }
 
     attendanceTarget?.let { item ->

@@ -4,4 +4,63 @@
     <string name="nav_courses">Courses</string>
     <string name="nav_schedule">Schedule</string>
     <string name="nav_settings">Settings</string>
+    <string name="widget_next_class_label">ترم‌چین — کلاس بعدی</string>
+    <string name="widget_next_class_description">کلاس بعدی را با نام درس و ساعت نشان می‌دهد</string>
+    <string name="widget_next_class_title">کلاس بعدی</string>
+    <string name="widget_next_class_placeholder">کلاسی در برنامه نیست</string>
+    <string name="widget_today_classes_label">ترم‌چین — برنامه امروز</string>
+    <string name="widget_today_classes_description">فهرست کلاس‌های امروز را نشان می‌دهد</string>
+    <string name="widget_today_classes_title">برنامه امروز</string>
+
+    <!-- روزهای هفته -->
+    <string name="day_saturday">شنبه</string>
+    <string name="day_sunday">یکشنبه</string>
+    <string name="day_monday">دوشنبه</string>
+    <string name="day_tuesday">سه‌شنبه</string>
+    <string name="day_wednesday">چهارشنبه</string>
+    <string name="day_thursday">پنج‌شنبه</string>
+    <string name="day_friday">جمعه</string>
+
+    <!-- محدودیت‌های برنامه‌ساز -->
+    <string name="planner_constraints_button">محدودیت‌ها</string>
+    <string name="planner_constraints_button_description">باز کردن تنظیمات محدودیت‌های برنامه‌ساز</string>
+    <string name="planner_constraints_badge_description">%1$s محدودیت فعال</string>
+    <string name="planner_constraints_sheet_title">محدودیت‌های برنامه‌ساز</string>
+    <string name="planner_constraints_sheet_subtitle">بازه‌های مسدود، گروه‌های قفل‌شده و اساتید ممنوع گروه‌ها را پیش از جست‌وجو حذف می‌کنند؛ استاد ترجیحی و سقف روزها فقط بر نتیجه و امتیاز اثر می‌گذارند.</string>
+    <string name="planner_constraints_active_title">محدودیت‌های فعال</string>
+    <string name="planner_constraints_empty">هنوز محدودیتی ثبت نشده است.</string>
+    <string name="planner_constraints_clear_all">پاک کردن همه</string>
+    <string name="planner_constraints_remove">حذف محدودیت %1$s</string>
+    <string name="planner_constraints_done">بستن</string>
+    <string name="planner_constraints_blocked_section">بازه‌های زمانی مسدود</string>
+    <string name="planner_constraints_blocked_hint">در این روز و ساعت هیچ کلاسی قرار نمی‌گیرد. ساعت را به شکل ۱۰:۰۰ وارد کنید.</string>
+    <string name="planner_constraints_day_label">روز هفته</string>
+    <string name="planner_constraints_start_label">ساعت شروع</string>
+    <string name="planner_constraints_end_label">ساعت پایان</string>
+    <string name="planner_constraints_add_blocked">افزودن بازهٔ مسدود</string>
+    <string name="planner_constraints_locked_section">گروه‌های قفل‌شده</string>
+    <string name="planner_constraints_locked_hint">با انتخاب یک گروه برای هر درس، فقط همان گروه در ساخت برنامه بررسی می‌شود.</string>
+    <string name="planner_constraints_locked_none">درسی برای ساخت برنامه انتخاب نشده است.</string>
+    <string name="planner_constraints_locked_chip_label">%1$s • گروه %2$s</string>
+    <string name="planner_constraints_locked_chip_description">گروه %1$s استاد %2$s برای درس %3$s</string>
+    <string name="planner_constraints_locked_active_chip">%1$s: گروه %2$s</string>
+    <string name="planner_constraints_instructors_section">اساتید ممنوع و ترجیحی</string>
+    <string name="planner_constraints_ban_label">نام استاد ممنوع</string>
+    <string name="planner_constraints_prefer_label">نام استاد ترجیحی</string>
+    <string name="planner_constraints_ban_hint">گروه‌های این استاد از جست‌وجو حذف می‌شوند.</string>
+    <string name="planner_constraints_prefer_hint">گروه‌های این استاد در امتیازدهی امتیاز بیشتری می‌گیرند.</string>
+    <string name="planner_constraints_add_ban">افزودن به ممنوع‌ها</string>
+    <string name="planner_constraints_add_prefer">افزودن به ترجیحی‌ها</string>
+    <string name="planner_constraints_banned_chip">ممنوع: %1$s</string>
+    <string name="planner_constraints_preferred_chip">ترجیحی: %1$s</string>
+    <string name="planner_constraints_max_days_section">حداکثر روزهای حضور در هفته</string>
+    <string name="planner_constraints_max_days_none">بدون محدودیت</string>
+    <string name="planner_constraints_max_days_value">%1$s روز</string>
+    <string name="planner_constraints_max_days_chip">حداکثر %1$s روز در هفته</string>
+    <string name="planner_constraints_blocked_chip">%1$s، %2$s تا %3$s</string>
+    <string name="planner_constraints_removed_course">«%1$s»: %2$s</string>
+    <string name="planner_constraints_removal_reason_prefix">دلیل حذف گروه‌ها — </string>
+    <string name="planner_constraint_type_blocked">بازهٔ مسدود</string>
+    <string name="planner_constraint_type_locked">گروه قفل‌شده</string>
+    <string name="planner_constraint_type_banned">استاد ممنوع</string>
 </resources>
