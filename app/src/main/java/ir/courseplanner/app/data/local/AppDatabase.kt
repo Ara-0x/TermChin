@@ -17,6 +17,9 @@ import ir.courseplanner.app.data.model.CourseDocument
 import ir.courseplanner.app.data.model.CourseSection
 import ir.courseplanner.app.data.model.PassedCourse
 
+/** Single source of truth for the Room schema version (used by backup manifests too). */
+const val APP_DATABASE_VERSION = 7
+
 @Database(
     entities = [
         Course::class,
@@ -27,9 +30,10 @@ import ir.courseplanner.app.data.model.PassedCourse
         AttendanceRecord::class,
         AcademicTerm::class,
         ArchivedCourse::class,
-        ArchivedClassSession::class
+        ArchivedClassSession::class,
+        PlannerConstraintsEntity::class
     ],
-    version = 6
+    version = APP_DATABASE_VERSION
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
@@ -39,6 +43,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun passedCourseDao(): PassedCourseDao
     abstract fun attendanceDao(): AttendanceDao
     abstract fun academicTermDao(): AcademicTermDao
+    abstract fun plannerConstraintDao(): PlannerConstraintDao
 
     companion object {
         @Volatile
@@ -174,7 +179,27 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
-        val ALL_MIGRATIONS = arrayOf(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+        /**
+         * v7 adds the user's immutable planner constraints as one singleton
+         * row. Purely additive: no existing table or row is touched, so
+         * courses, groups, attendance, documents and archives are preserved.
+         */
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `planner_constraints` (" +
+                        "`id` INTEGER NOT NULL, " +
+                        "`blockedSlots` TEXT NOT NULL, " +
+                        "`bannedInstructors` TEXT NOT NULL, " +
+                        "`preferredInstructors` TEXT NOT NULL, " +
+                        "`lockedGroups` TEXT NOT NULL, " +
+                        "`maxDaysPerWeek` INTEGER, " +
+                        "PRIMARY KEY(`id`))"
+                )
+            }
+        }
+
+        val ALL_MIGRATIONS = arrayOf(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
 
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {

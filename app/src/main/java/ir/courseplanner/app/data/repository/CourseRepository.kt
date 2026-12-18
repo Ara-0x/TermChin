@@ -1,6 +1,8 @@
 package ir.courseplanner.app.data.repository
 
 import androidx.room.withTransaction
+import ir.courseplanner.app.data.backup.BackupData
+import ir.courseplanner.app.data.backup.BackupFormatException
 import ir.courseplanner.app.data.importer.ImportItem
 import ir.courseplanner.app.data.local.AcademicTermDao
 import ir.courseplanner.app.data.local.AppDatabase
@@ -8,6 +10,8 @@ import ir.courseplanner.app.data.local.AttendanceDao
 import ir.courseplanner.app.data.local.CourseDao
 import ir.courseplanner.app.data.local.CourseDocumentDao
 import ir.courseplanner.app.data.local.PassedCourseDao
+import ir.courseplanner.app.data.local.PlannerConstraintDao
+import ir.courseplanner.app.data.local.PlannerConstraintsJson
 import ir.courseplanner.app.data.local.SectionDao
 import ir.courseplanner.app.data.model.AcademicTerm
 import ir.courseplanner.app.data.model.AcademicTermWithCourses
@@ -27,9 +31,12 @@ import ir.courseplanner.app.data.model.PassedCourse
 import ir.courseplanner.app.data.model.SectionWithDetails
 import ir.courseplanner.app.data.model.TermCourseStatus
 import ir.courseplanner.app.data.model.normalizeCode
+import ir.courseplanner.app.engine.PlannerConstraints
 import ir.courseplanner.app.engine.SectionSessionValidator
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 class CourseRepository(
     private val db: AppDatabase,
@@ -38,7 +45,8 @@ class CourseRepository(
     private val documentDao: CourseDocumentDao,
     private val passedCourseDao: PassedCourseDao,
     private val attendanceDao: AttendanceDao,
-    private val academicTermDao: AcademicTermDao = db.academicTermDao()
+    private val academicTermDao: AcademicTermDao = db.academicTermDao(),
+    private val plannerConstraintDao: PlannerConstraintDao = db.plannerConstraintDao()
 ) {
     val allCourses: Flow<List<Course>> = courseDao.getAllCourses()
     val coursesWithSections: Flow<List<CourseWithSections>> = courseDao.getCoursesWithSections()
@@ -49,6 +57,18 @@ class CourseRepository(
     val passedCourses: Flow<List<PassedCourse>> = passedCourseDao.getAllPassedCourses()
     val attendanceRecords: Flow<List<AttendanceRecord>> = attendanceDao.getAllAttendance()
     val academicTerms: Flow<List<AcademicTermWithCourses>> = academicTermDao.getAllTerms()
+
+    /** Persisted planner constraints, or empty defaults for a fresh plan. */
+    val plannerConstraints: Flow<PlannerConstraints> = plannerConstraintDao.observeConstraints()
+        .map { entity -> PlannerConstraintsJson.fromEntity(entity) }
+        .distinctUntilChanged()
+
+    suspend fun getPlannerConstraintsOnce(): PlannerConstraints =
+        PlannerConstraintsJson.fromEntity(plannerConstraintDao.getConstraintsOnce())
+
+    suspend fun savePlannerConstraints(constraints: PlannerConstraints) {
+        plannerConstraintDao.upsertConstraints(PlannerConstraintsJson.toEntity(constraints))
+    }
 
     /**
      * Live row counts for the advanced-deletion dialog. `myCourses` mirrors
@@ -87,6 +107,13 @@ class CourseRepository(
     suspend fun insertDocument(document: CourseDocument): Long {
         return documentDao.insertDocument(document)
     }
+
+    /** One-shot snapshot of every document row (used by full ZIP backup). */
+    suspend fun getAllDocumentsOnce(): List<CourseDocument> = documentDao.getAllDocumentsOnce()
+
+    /** One-shot enrolled snapshot for widgets and reminder scheduling. */
+    suspend fun getEnrolledSectionsOnce(): List<SectionWithDetails> =
+        sectionDao.getEnrolledSectionsOnce()
 
     suspend fun updateDocument(document: CourseDocument) {
         documentDao.updateDocument(document)
@@ -767,6 +794,160 @@ class CourseRepository(
             if (selection.documents) documentDao.deleteAllDocuments()
             if (selection.passedCourses) passedCourseDao.deleteAllPassedCourses()
             if (selection.attendance) attendanceDao.deleteAllAttendance()
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Full ZIP backup / restore
+    // ---------------------------------------------------------------------
+
+    /**
+     * Reads every table in one consistent transaction. Original row ids are
+     * kept inside the snapshot so the archive can remap references on restore.
+     */
+    suspend fun snapshotBackupData(): BackupData = db.withTransaction {
+        BackupData(
+            courses = courseDao.getCoursesWithSectionsOnce(),
+            documents = documentDao.getAllDocumentsOnce(),
+            passedCourses = passedCourseDao.getAllPassedCoursesOnce(),
+            attendanceRecords = attendanceDao.getAllAttendanceOnce(),
+            academicTerms = academicTermDao.getAllTermsOnce()
+        )
+    }
+
+    /**
+     * Replaces EVERY database table with [data] in ONE transaction.
+     *
+     * - Old archive ids are never inserted as primary keys: each row gets a new
+     *   auto-generated id, and course/section references are remapped through
+     *   the old→new maps built while inserting.
+     * - [attachmentUrisByDocumentId] maps an original document id to the new
+     *   app-private content:// URI of an attachment restored from the archive;
+     *   that URI replaces the old file URI on the restored document row.
+     * - Any dangling course/section reference aborts before the transaction,
+     *   so a malformed archive cannot wipe existing data.
+     */
+    suspend fun restoreBackup(
+        data: BackupData,
+        attachmentUrisByDocumentId: Map<Long, String> = emptyMap()
+    ) {
+        val courseIds = mutableSetOf<Long>()
+        val sectionIds = mutableSetOf<Long>()
+        for (courseWithSections in data.courses) {
+            val courseId = courseWithSections.course.id
+            if (courseId <= 0L || !courseIds.add(courseId)) {
+                throw BackupFormatException("شناسهٔ درس تکراری یا نامعتبر در پشتیبان: $courseId")
+            }
+            for (sectionWithSessions in courseWithSections.sections) {
+                val sectionId = sectionWithSessions.section.id
+                if (sectionId <= 0L || !sectionIds.add(sectionId)) {
+                    throw BackupFormatException("شناسهٔ گروه تکراری یا نامعتبر در پشتیبان: $sectionId")
+                }
+            }
+        }
+        val documentIds = mutableSetOf<Long>()
+        for (document in data.documents) {
+            if (document.id <= 0L || !documentIds.add(document.id)) {
+                throw BackupFormatException("شناسهٔ جزوه تکراری یا نامعتبر در پشتیبان: ${document.id}")
+            }
+            if (document.courseId !in courseIds) {
+                throw BackupFormatException(
+                    "جزوهٔ «${document.title}» به درسی اشاره دارد که در پشتیبان نیست."
+                )
+            }
+        }
+        for (record in data.attendanceRecords) {
+            if (record.sectionId !in sectionIds) {
+                throw BackupFormatException(
+                    "رکورد حضور و غیاب به گروهی اشاره دارد که در پشتیبان نیست."
+                )
+            }
+        }
+
+        db.withTransaction {
+            // Clear children before parents so foreign keys never block the wipe.
+            documentDao.deleteAllDocuments()
+            attendanceDao.deleteAllAttendance()
+            academicTermDao.deleteAllTerms()
+            sectionDao.deleteAllSessions()
+            sectionDao.deleteAllSections()
+            courseDao.deleteAllCourses()
+            passedCourseDao.deleteAllPassedCourses()
+
+            val courseIdMap = mutableMapOf<Long, Long>()
+            val sectionIdMap = mutableMapOf<Long, Long>()
+
+            for (cws in data.courses) {
+                val oldCourseId = cws.course.id
+                val newCourseId = courseDao.insertCourse(cws.course.copy(id = 0))
+                courseIdMap[oldCourseId] = newCourseId
+                for (sectionWithSessions in cws.sections) {
+                    val oldSectionId = sectionWithSessions.section.id
+                    val newSectionId = sectionDao.insertSection(
+                        sectionWithSessions.section.copy(
+                            id = 0,
+                            courseId = newCourseId
+                        )
+                    )
+                    sectionIdMap[oldSectionId] = newSectionId
+                    if (sectionWithSessions.sessions.isNotEmpty()) {
+                        sectionDao.insertSessions(
+                            sectionWithSessions.sessions.map { session ->
+                                session.copy(id = 0, sectionId = newSectionId)
+                            }
+                        )
+                    }
+                }
+            }
+
+            for (document in data.documents) {
+                val newCourseId = courseIdMap[document.courseId]
+                    ?: throw BackupFormatException("ارجاع درس جزوه در پشتیبان نامعتبر است.")
+                val restoredFileUri = attachmentUrisByDocumentId[document.id]
+                documentDao.insertDocument(
+                    document.copy(
+                        id = 0,
+                        courseId = newCourseId,
+                        fileUri = restoredFileUri ?: document.fileUri
+                    )
+                )
+            }
+
+            for (passed in data.passedCourses) {
+                passedCourseDao.insertPassedCourse(passed.copy(id = 0))
+            }
+
+            for (record in data.attendanceRecords) {
+                val newSectionId = sectionIdMap[record.sectionId]
+                    ?: throw BackupFormatException("ارجاع گروه در رکورد حضور و غیاب نامعتبر است.")
+                attendanceDao.upsertAttendance(
+                    record.copy(id = 0, sectionId = newSectionId)
+                )
+            }
+
+            for (termWithCourses in data.academicTerms) {
+                val newTermId = academicTermDao.insertTerm(termWithCourses.term.copy(id = 0))
+                for (archivedWithSessions in termWithCourses.courses) {
+                    val newArchivedIds = academicTermDao.insertArchivedCourses(
+                        listOf(
+                            archivedWithSessions.course.copy(
+                                id = 0,
+                                termId = newTermId,
+                                courseId = courseIdMap[archivedWithSessions.course.courseId]
+                                    ?: archivedWithSessions.course.courseId
+                            )
+                        )
+                    )
+                    val newArchivedCourseId = newArchivedIds.first()
+                    if (archivedWithSessions.sessions.isNotEmpty()) {
+                        academicTermDao.insertArchivedSessions(
+                            archivedWithSessions.sessions.map { session ->
+                                session.copy(id = 0, archivedCourseId = newArchivedCourseId)
+                            }
+                        )
+                    }
+                }
+            }
         }
     }
 
