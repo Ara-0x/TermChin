@@ -25,7 +25,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -50,6 +49,7 @@ import ir.courseplanner.app.engine.PlannerConstraints
 import ir.courseplanner.app.engine.PlannerConstraintType
 import ir.courseplanner.app.ui.theme.TermChinDesign
 import ir.courseplanner.app.util.JalaliDate
+import ir.courseplanner.app.ui.theme.AuroraSurface
 
 private val DAY_NAME_RES = intArrayOf(
     R.string.day_saturday,
@@ -173,7 +173,7 @@ fun ActiveConstraintChips(
                 R.string.planner_constraints_remove,
                 chip.label
             )
-            Surface(
+            AuroraSurface(
                 shape = TermChinDesign.ChipShape,
                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
                 border = androidx.compose.foundation.BorderStroke(
@@ -226,7 +226,7 @@ fun ConstraintCountBadge(
     if (count <= 0) return
     val faCount = JalaliDate.toFaDigits(count)
     val description = stringResource(R.string.planner_constraints_badge_description, faCount)
-    Surface(
+    AuroraSurface(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.error,
         contentColor = MaterialTheme.colorScheme.onError,

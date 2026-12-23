@@ -34,7 +34,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -59,7 +58,11 @@ import ir.courseplanner.app.ui.CoursePlannerViewModel
 import ir.courseplanner.app.ui.EndTermCourseItem
 import ir.courseplanner.app.ui.EndTermUiState
 import ir.courseplanner.app.ui.components.TermArchiveNameDialog
+import ir.courseplanner.app.ui.presentation.endterm.EndTermEvent
+import ir.courseplanner.app.ui.presentation.endterm.EndTermScreenUiState
+import ir.courseplanner.app.ui.theme.AuroraSurface
 import ir.courseplanner.app.ui.theme.TermChinDesign
+import ir.courseplanner.app.ui.theme.auroraAccentBrush
 import ir.courseplanner.app.util.JalaliDate
 
 /**
@@ -73,50 +76,68 @@ fun EndTermScreen(
     viewModel: CoursePlannerViewModel,
     modifier: Modifier = Modifier
 ) {
-    val state by viewModel.endTermState.collectAsStateWithLifecycle()
-    val preferences by viewModel.userPreferences.collectAsStateWithLifecycle()
+    val state by viewModel.endTermScreenUiState.collectAsStateWithLifecycle()
+    EndTermContent(
+        state = state,
+        onEvent = viewModel::onEndTermEvent,
+        modifier = modifier,
+    )
+}
+
+@Composable
+internal fun EndTermContent(
+    state: EndTermScreenUiState,
+    onEvent: (EndTermEvent) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val endTerm = state.endTerm
+    val preferences = state.preferences
     var showNameDialog by remember { mutableStateOf(false) }
 
     // Inside the form, system back is a true cancel (no writes). On the review
     // step it returns to editing instead of discarding the whole draft.
-    BackHandler(enabled = state.showSummary && state.archivedTermId == null) {
-        if (showNameDialog) showNameDialog = false else viewModel.editEndTerm()
+    BackHandler(enabled = endTerm.showSummary && endTerm.archivedTermId == null) {
+        if (showNameDialog) showNameDialog = false else onEvent(EndTermEvent.Edit)
     }
 
-    if (showNameDialog && state.archivedTermId == null) {
+    if (showNameDialog && endTerm.archivedTermId == null) {
         TermArchiveNameDialog(
             initialName = preferences.semesterName,
             onDismiss = { showNameDialog = false },
             onConfirm = { termName ->
                 showNameDialog = false
-                viewModel.confirmEndTerm(termName)
+                onEvent(EndTermEvent.Confirm(termName))
             }
         )
     }
 
     when {
-        state.archivedTermId != null -> EndTermSuccess(
-            state = state,
-            onStartNewTerm = viewModel::requestStartNewTerm,
-            onOpenRecords = viewModel::openAcademicRecords,
-            onHome = { viewModel.navigateTo(AppDestination.HOME) },
+        endTerm.archivedTermId != null -> EndTermSuccess(
+            state = endTerm,
+            onStartNewTerm = { onEvent(EndTermEvent.RequestStartNewTerm) },
+            onOpenRecords = { onEvent(EndTermEvent.OpenAcademicRecords) },
+            onHome = { onEvent(EndTermEvent.Navigate(AppDestination.HOME)) },
             modifier = modifier
         )
-        state.showSummary -> EndTermReview(
-            state = state,
+        endTerm.showSummary -> EndTermReview(
+            state = endTerm,
             termName = preferences.semesterName,
-            onEdit = viewModel::editEndTerm,
+            onEdit = { onEvent(EndTermEvent.Edit) },
             onConfirm = { showNameDialog = true },
             modifier = modifier
         )
         else -> EndTermForm(
-            state = state,
+            state = endTerm,
             termName = preferences.semesterName,
-            onBack = { viewModel.navigateTo(AppDestination.HOME) },
-            onStatus = viewModel::setEndTermStatus,
-            onGrade = viewModel::setEndTermGrade,
-            onReview = viewModel::reviewEndTerm,
-            onOpenCourses = { viewModel.navigateTo(AppDestination.COURSES) },
+            onBack = { onEvent(EndTermEvent.Navigate(AppDestination.HOME)) },
+            onStatus = { courseId, status ->
+                onEvent(EndTermEvent.SetStatus(courseId, status))
+            },
+            onGrade = { courseId, grade ->
+                onEvent(EndTermEvent.SetGrade(courseId, grade))
+            },
+            onReview = { onEvent(EndTermEvent.Review) },
+            onOpenCourses = { onEvent(EndTermEvent.Navigate(AppDestination.COURSES)) },
             modifier = modifier
         )
     }
@@ -150,7 +171,7 @@ private fun EndTermForm(
                 )
             }
             item {
-                Surface(
+                AuroraSurface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = TermChinDesign.CardShape,
                     color = MaterialTheme.colorScheme.surface,
@@ -207,7 +228,7 @@ private fun EndTermForm(
         // of a shadow, which would read as a floating card.
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
-        Surface(
+        AuroraSurface(
             color = MaterialTheme.colorScheme.surface
         ) {
             Column(
@@ -248,7 +269,7 @@ private fun EndTermCourseCard(
     onStatus: (TermCourseStatus) -> Unit,
     onGrade: (String) -> Unit
 ) {
-    Surface(
+    AuroraSurface(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("end_term_course_${course.courseId}"),
@@ -391,7 +412,7 @@ private fun AttendanceSnapshotLine(stats: AttendanceStats) {
 
 @Composable
 private fun EmptyEndTerm(onOpenCourses: () -> Unit) {
-    Surface(
+    AuroraSurface(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 16.dp),
@@ -455,7 +476,7 @@ private fun EndTermReview(
                 SummaryStatsCard(state)
             }
             item {
-                Surface(
+                AuroraSurface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = TermChinDesign.CardShape,
                     color = MaterialTheme.colorScheme.surface,
@@ -501,7 +522,7 @@ private fun EndTermReview(
         // of a shadow, which would read as a floating card.
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
-        Surface(
+        AuroraSurface(
             color = MaterialTheme.colorScheme.surface
         ) {
             Row(
@@ -545,7 +566,7 @@ private fun EndTermReview(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SummaryStatsCard(state: EndTermUiState) {
-    Surface(
+    AuroraSurface(
         modifier = Modifier.fillMaxWidth(),
         shape = TermChinDesign.CardShape,
         color = MaterialTheme.colorScheme.surface,
@@ -574,7 +595,7 @@ private fun SummaryStatsCard(state: EndTermUiState) {
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 TermCourseStatus.values().forEach { status ->
-                    Surface(
+                    AuroraSurface(
                         shape = TermChinDesign.PillShape,
                         color = statusColor(status).copy(alpha = 0.14f)
                     ) {
@@ -657,7 +678,7 @@ private fun EndTermSuccess(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Surface(
+        AuroraSurface(
             shape = CircleShape,
             color = MaterialTheme.colorScheme.primaryContainer,
             modifier = Modifier.size(92.dp)
@@ -685,7 +706,7 @@ private fun EndTermSuccess(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(modifier = Modifier.height(14.dp))
-        Surface(
+        AuroraSurface(
             modifier = Modifier.fillMaxWidth(),
             shape = TermChinDesign.CardShape,
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
@@ -753,7 +774,15 @@ internal fun TermPageHeader(
         ) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = backDescription)
         }
-        Spacer(modifier = Modifier.width(4.dp))
+        Spacer(modifier = Modifier.width(8.dp))
+        Box(
+            modifier = Modifier
+                .width(4.dp)
+                .height(34.dp)
+                .clip(CircleShape)
+                .background(auroraAccentBrush())
+        )
+        Spacer(modifier = Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
@@ -773,7 +802,7 @@ internal fun TermPageHeader(
 @Composable
 internal fun StatusBadge(status: TermCourseStatus) {
     val accent = statusColor(status)
-    Surface(
+    AuroraSurface(
         shape = TermChinDesign.PillShape,
         color = accent.copy(alpha = 0.14f)
     ) {

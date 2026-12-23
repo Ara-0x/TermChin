@@ -16,7 +16,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -27,7 +26,6 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -39,10 +37,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -54,6 +52,8 @@ import ir.courseplanner.app.data.importer.PortalFileReader
 import ir.courseplanner.app.data.preferences.ThemeMode
 import ir.courseplanner.app.ui.AppDestination
 import ir.courseplanner.app.ui.CoursePlannerViewModel
+import ir.courseplanner.app.ui.presentation.app.AppEvent
+import ir.courseplanner.app.ui.presentation.app.AppUiState
 import ir.courseplanner.app.ui.components.StartNewTermDialog
 import ir.courseplanner.app.ui.components.UpdateAvailableDialog
 import ir.courseplanner.app.ui.screens.AcademicRecordsScreen
@@ -66,6 +66,7 @@ import ir.courseplanner.app.ui.screens.HomeScreen
 import ir.courseplanner.app.ui.screens.PassedCoursesScreen
 import ir.courseplanner.app.ui.screens.ScheduleScreen
 import ir.courseplanner.app.ui.screens.SettingsScreen
+import ir.courseplanner.app.ui.theme.AuroraBackground
 import ir.courseplanner.app.ui.theme.MyApplicationTheme
 import ir.courseplanner.app.update.UpdateDownloadState
 import ir.courseplanner.app.update.UpdateInstaller
@@ -167,11 +168,29 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun CoursePlannerApp(viewModel: CoursePlannerViewModel) {
-    val currentDestination by viewModel.currentDestination.collectAsStateWithLifecycle()
-    val userMessage by viewModel.userMessage.collectAsStateWithLifecycle()
-    val isErrorMessage by viewModel.isErrorMessage.collectAsStateWithLifecycle()
-    val availableUpdate by viewModel.availableUpdate.collectAsStateWithLifecycle()
-    val showStartNewTermDialog by viewModel.showStartNewTermDialog.collectAsStateWithLifecycle()
+    // Root route: collect the shell state once and forward every shell intent
+    // to the ViewModel. The shell composable below takes immutable state plus an
+    // event callback (UDF), so it can be previewed and tested without a
+    // ViewModel. Screens migrate to their own state snapshots phase by phase.
+    val state by viewModel.appUiState.collectAsStateWithLifecycle()
+    CoursePlannerShell(
+        state = state,
+        onEvent = viewModel::onAppEvent,
+        viewModel = viewModel,
+    )
+}
+
+@Composable
+private fun CoursePlannerShell(
+    state: AppUiState,
+    onEvent: (AppEvent) -> Unit,
+    viewModel: CoursePlannerViewModel,
+) {
+    val currentDestination = state.destination
+    val userMessage = state.userMessage
+    val isErrorMessage = state.isErrorMessage
+    val availableUpdate = state.availableUpdate
+    val updateDownload = state.updateDownload
     val snackbarHostState = remember { SnackbarHostState() }
     val backScope = rememberCoroutineScope()
     val activity = LocalContext.current as? android.app.Activity
@@ -186,10 +205,10 @@ fun CoursePlannerApp(viewModel: CoursePlannerViewModel) {
             currentDestination == AppDestination.PASSED_COURSES
         ) {
             lastHomeBackPressAt = 0L
-            viewModel.navigateTo(AppDestination.COURSES)
+            onEvent(AppEvent.Navigate(AppDestination.COURSES))
         } else if (currentDestination != AppDestination.HOME) {
             lastHomeBackPressAt = 0L
-            viewModel.navigateTo(AppDestination.HOME)
+            onEvent(AppEvent.Navigate(AppDestination.HOME))
         } else {
             val now = SystemClock.elapsedRealtime()
             if (now - lastHomeBackPressAt <= EXIT_CONFIRM_WINDOW_MS) {
@@ -211,14 +230,13 @@ fun CoursePlannerApp(viewModel: CoursePlannerViewModel) {
     // rather than during composition. The ViewModel guards against a second run,
     // so a recomposition or a configuration change cannot re-query the network.
     LaunchedEffect(Unit) {
-        viewModel.checkForUpdateOnce()
+        onEvent(AppEvent.CheckForUpdateOnce)
     }
 
     // In-app update flow: the ViewModel owns the transfer (so it survives
     // recomposition), while the activity owns the two system hand-offs — the
     // "install unknown apps" toggle and the package installer.
     val updateContext = LocalContext.current
-    val updateDownload by viewModel.updateDownload.collectAsStateWithLifecycle()
     var canInstallUpdates by remember { mutableStateOf(UpdateInstaller.canInstall(updateContext)) }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -228,7 +246,7 @@ fun CoursePlannerApp(viewModel: CoursePlannerViewModel) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 canInstallUpdates = UpdateInstaller.canInstall(updateContext)
-                viewModel.refreshScheduleSurfaces()
+                onEvent(AppEvent.RefreshScheduleSurfaces)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -242,22 +260,24 @@ fun CoursePlannerApp(viewModel: CoursePlannerViewModel) {
             installPermissionGranted = canInstallUpdates,
             onDownload = {
                 if (update.hasApkAsset) {
-                    viewModel.startUpdateDownload()
+                    onEvent(AppEvent.StartUpdateDownload)
                 } else {
                     // No APK asset in this release: the honest fallback is the
                     // release page in the browser.
                     val opened = downloadInBrowser(updateContext, update.downloadUrl)
                     if (opened) {
-                        viewModel.dismissUpdatePrompt()
+                        onEvent(AppEvent.DismissUpdatePrompt)
                     } else {
-                        viewModel.showUserFacingMessage(
-                            "مرورگری برای باز کردن صفحهٔ انتشار پیدا نشد. آدرس Releases را در گیت‌هاب باز کنید.",
-                            isError = true
+                        onEvent(
+                            AppEvent.ShowMessage(
+                                "مرورگری برای باز کردن صفحهٔ انتشار پیدا نشد. آدرس Releases را در گیت‌هاب باز کنید.",
+                                isError = true,
+                            )
                         )
                     }
                 }
             },
-            onCancelDownload = viewModel::cancelUpdateDownload,
+            onCancelDownload = { onEvent(AppEvent.CancelUpdateDownload) },
             onInstall = {
                 val apk = (updateDownload as? UpdateDownloadState.Ready)?.apk
                 if (apk == null) {
@@ -267,25 +287,29 @@ fun CoursePlannerApp(viewModel: CoursePlannerViewModel) {
                     canInstallUpdates = false
                     UpdateInstaller.openInstallPermissionSettings(updateContext)
                 } else if (UpdateInstaller.install(updateContext, apk)) {
-                    viewModel.onUpdateInstallerLaunched()
+                    onEvent(AppEvent.OnUpdateInstallerLaunched)
                 } else {
-                    viewModel.showUserFacingMessage(
-                        "نصب‌کنندهٔ اندروید باز نشد. دوباره تلاش کنید.",
-                        isError = true
+                    onEvent(
+                        AppEvent.ShowMessage(
+                            "نصب‌کنندهٔ اندروید باز نشد. دوباره تلاش کنید.",
+                            isError = true,
+                        )
                     )
                 }
             },
             onGrantInstallPermission = {
                 UpdateInstaller.openInstallPermissionSettings(updateContext)
             },
-            onLater = viewModel::dismissUpdatePrompt
+            onLater = { onEvent(AppEvent.DismissUpdatePrompt) }
         )
     }
 
-    if (showStartNewTermDialog) {
+    if (state.showStartNewTermDialog) {
         StartNewTermDialog(
-            onDismiss = viewModel::dismissStartNewTerm,
-            onConfirm = viewModel::startNewTerm
+            onDismiss = { onEvent(AppEvent.DismissStartNewTerm) },
+            onConfirm = { name, startEpochDay ->
+                onEvent(AppEvent.StartNewTerm(name, startEpochDay))
+            },
         )
     }
 
@@ -295,95 +319,98 @@ fun CoursePlannerApp(viewModel: CoursePlannerViewModel) {
     LaunchedEffect(userMessage, isErrorMessage) {
         val message = userMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(message)
-        viewModel.dismissUserMessage()
+        onEvent(AppEvent.DismissUserMessage)
     }
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        snackbarHost = {
-            SnackbarHost(hostState = snackbarHostState) { data ->
-                Snackbar(
-                    snackbarData = data,
-                    containerColor = if (isErrorMessage) {
-                        MaterialTheme.colorScheme.errorContainer
-                    } else {
-                        MaterialTheme.colorScheme.inverseSurface
-                    },
-                    contentColor = if (isErrorMessage) {
-                        MaterialTheme.colorScheme.onErrorContainer
-                    } else {
-                        MaterialTheme.colorScheme.inverseOnSurface
-                    }
-                )
-            }
-        },
-        bottomBar = {
-            // The discovery sub-screen is a full page of its own: standard
-            // back affordance in its header replaces the bottom navigation.
-            // Ending a term and the academic-record page are full pages too.
-            if (currentDestination != AppDestination.ADD_COURSE &&
-                currentDestination != AppDestination.PASSED_COURSES &&
-                currentDestination != AppDestination.END_TERM &&
-                currentDestination != AppDestination.ACADEMIC_RECORDS &&
-                currentDestination != AppDestination.ATTENDANCE
-            ) {
-                TermChinBottomBar(
-                    current = currentDestination,
-                    onNavigate = { viewModel.navigateTo(it) }
-                )
-            }
-        }
-    ) { innerPadding ->
-        val screenModifier = Modifier
-            .fillMaxSize()
-            .padding(innerPadding)
-
-        AnimatedContent(
-            targetState = currentDestination,
-            transitionSpec = {
-                // Tabs are peers: switching between them cross-fades, never
-                // slides (a slide implies a spatial hierarchy the tab bar does
-                // not have). Push-style sub-pages keep a short directional
-                // slide so "deeper" and "back" stay legible.
-                val topLevel = setOf(
-                    AppDestination.HOME,
-                    AppDestination.COURSES,
-                    AppDestination.SCHEDULE,
-                    AppDestination.DOCUMENTS,
-                    AppDestination.SETTINGS
-                )
-                if (initialState in topLevel && targetState in topLevel) {
-                    fadeIn(tween(180, easing = ScreenEasing)) togetherWith
-                        fadeOut(tween(140, easing = ScreenEasing))
-                } else {
-                    val forward = targetState.ordinal > initialState.ordinal
-                    val direction = if (forward) -1 else 1
-                    val enter = slideInHorizontally(
-                        animationSpec = tween(durationMillis = 260, easing = ScreenEasing),
-                        initialOffsetX = { fullWidth -> direction * fullWidth / 8 }
-                    ) + fadeIn(animationSpec = tween(durationMillis = 180, easing = ScreenEasing))
-                    val exit = slideOutHorizontally(
-                        animationSpec = tween(durationMillis = 200, easing = ScreenEasing),
-                        targetOffsetX = { fullWidth -> -direction * fullWidth / 12 }
-                    ) + fadeOut(animationSpec = tween(durationMillis = 140, easing = ScreenEasing))
-                    enter togetherWith exit
+    AuroraBackground(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = Color.Transparent,
+            snackbarHost = {
+                SnackbarHost(hostState = snackbarHostState) { data ->
+                    Snackbar(
+                        snackbarData = data,
+                        containerColor = if (isErrorMessage) {
+                            MaterialTheme.colorScheme.errorContainer
+                        } else {
+                            MaterialTheme.colorScheme.inverseSurface
+                        },
+                        contentColor = if (isErrorMessage) {
+                            MaterialTheme.colorScheme.onErrorContainer
+                        } else {
+                            MaterialTheme.colorScheme.inverseOnSurface
+                        }
+                    )
                 }
             },
-            label = "ScreenTransition"
-        ) { destination ->
-            when (destination) {
-                AppDestination.HOME -> HomeScreen(viewModel = viewModel, modifier = screenModifier)
-                AppDestination.COURSES -> CoursesScreen(viewModel = viewModel, modifier = screenModifier)
-                AppDestination.SCHEDULE -> ScheduleScreen(viewModel = viewModel, modifier = screenModifier)
-                AppDestination.DOCUMENTS -> DocumentsScreen(viewModel = viewModel, modifier = screenModifier)
-                AppDestination.SETTINGS -> SettingsScreen(viewModel = viewModel, modifier = screenModifier)
-                // Discovery sub-screen of Courses: full page with its own
-                // back button; no extra bottom-nav tab is created for it.
-                AppDestination.ADD_COURSE -> AddCourseScreen(viewModel = viewModel, modifier = screenModifier)
-                AppDestination.PASSED_COURSES -> PassedCoursesScreen(viewModel = viewModel, modifier = screenModifier)
-                AppDestination.END_TERM -> EndTermScreen(viewModel = viewModel, modifier = screenModifier)
-                AppDestination.ACADEMIC_RECORDS -> AcademicRecordsScreen(viewModel = viewModel, modifier = screenModifier)
-                AppDestination.ATTENDANCE -> AttendanceScreen(viewModel = viewModel, modifier = screenModifier)
+            bottomBar = {
+                // The discovery sub-screen is a full page of its own: standard
+                // back affordance in its header replaces the bottom navigation.
+                // Ending a term and the academic-record page are full pages too.
+                if (currentDestination != AppDestination.ADD_COURSE &&
+                    currentDestination != AppDestination.PASSED_COURSES &&
+                    currentDestination != AppDestination.END_TERM &&
+                    currentDestination != AppDestination.ACADEMIC_RECORDS &&
+                    currentDestination != AppDestination.ATTENDANCE
+                ) {
+                    TermChinBottomBar(
+                        current = currentDestination,
+                        onNavigate = { onEvent(AppEvent.Navigate(it)) }
+                    )
+                }
+            }
+        ) { innerPadding ->
+            val screenModifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+
+            AnimatedContent(
+                targetState = currentDestination,
+                transitionSpec = {
+                    // Tabs are peers: switching between them cross-fades, never
+                    // slides (a slide implies a spatial hierarchy the tab bar does
+                    // not have). Push-style sub-pages keep a short directional
+                    // slide so "deeper" and "back" stay legible.
+                    val topLevel = setOf(
+                        AppDestination.HOME,
+                        AppDestination.COURSES,
+                        AppDestination.SCHEDULE,
+                        AppDestination.DOCUMENTS,
+                        AppDestination.SETTINGS
+                    )
+                    if (initialState in topLevel && targetState in topLevel) {
+                        fadeIn(tween(220, easing = ScreenEasing)) togetherWith
+                            fadeOut(tween(160, easing = ScreenEasing))
+                    } else {
+                        val forward = targetState.ordinal > initialState.ordinal
+                        val direction = if (forward) -1 else 1
+                        val enter = slideInHorizontally(
+                            animationSpec = tween(durationMillis = 280, easing = ScreenEasing),
+                            initialOffsetX = { fullWidth -> direction * fullWidth / 9 }
+                        ) + fadeIn(animationSpec = tween(durationMillis = 200, easing = ScreenEasing))
+                        val exit = slideOutHorizontally(
+                            animationSpec = tween(durationMillis = 210, easing = ScreenEasing),
+                            targetOffsetX = { fullWidth -> -direction * fullWidth / 14 }
+                        ) + fadeOut(animationSpec = tween(durationMillis = 150, easing = ScreenEasing))
+                        enter togetherWith exit
+                    }
+                },
+                label = "ScreenTransition"
+            ) { destination ->
+                when (destination) {
+                    AppDestination.HOME -> HomeScreen(viewModel = viewModel, modifier = screenModifier)
+                    AppDestination.COURSES -> CoursesScreen(viewModel = viewModel, modifier = screenModifier)
+                    AppDestination.SCHEDULE -> ScheduleScreen(viewModel = viewModel, modifier = screenModifier)
+                    AppDestination.DOCUMENTS -> DocumentsScreen(viewModel = viewModel, modifier = screenModifier)
+                    AppDestination.SETTINGS -> SettingsScreen(viewModel = viewModel, modifier = screenModifier)
+                    // Discovery sub-screen of Courses: full page with its own
+                    // back button; no extra bottom-nav tab is created for it.
+                    AppDestination.ADD_COURSE -> AddCourseScreen(viewModel = viewModel, modifier = screenModifier)
+                    AppDestination.PASSED_COURSES -> PassedCoursesScreen(viewModel = viewModel, modifier = screenModifier)
+                    AppDestination.END_TERM -> EndTermScreen(viewModel = viewModel, modifier = screenModifier)
+                    AppDestination.ACADEMIC_RECORDS -> AcademicRecordsScreen(viewModel = viewModel, modifier = screenModifier)
+                    AppDestination.ATTENDANCE -> AttendanceScreen(viewModel = viewModel, modifier = screenModifier)
+                }
             }
         }
     }

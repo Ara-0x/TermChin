@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
@@ -27,15 +26,12 @@ import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -53,17 +49,19 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ir.courseplanner.app.data.model.ClassSession
 import ir.courseplanner.app.data.model.Conflict
-import ir.courseplanner.app.data.model.ConflictType
 import ir.courseplanner.app.data.model.SectionWithDetails
 import ir.courseplanner.app.data.model.WeekType
 import ir.courseplanner.app.engine.CourseSuggestionRanker
 import ir.courseplanner.app.engine.CourseSuggestionRanker.GroupVerdict
 import ir.courseplanner.app.engine.CourseSuggestionRanker.SuggestionStatus
-import ir.courseplanner.app.ui.theme.TermChinDesign
+import ir.courseplanner.app.engine.ScheduleEngine
 import ir.courseplanner.app.ui.AppDestination
 import ir.courseplanner.app.ui.CoursePlannerViewModel
-import ir.courseplanner.app.ui.ManualSessionInput
 import ir.courseplanner.app.ui.components.AddCourseDialog
+import ir.courseplanner.app.ui.presentation.addcourse.AddCourseEvent
+import ir.courseplanner.app.ui.presentation.addcourse.AddCourseUiState
+import ir.courseplanner.app.ui.theme.AuroraSurface
+import ir.courseplanner.app.ui.theme.TermChinDesign
 import ir.courseplanner.app.util.JalaliDate
 
 /**
@@ -76,9 +74,24 @@ fun AddCourseScreen(
     viewModel: CoursePlannerViewModel,
     modifier: Modifier = Modifier
 ) {
-    val query by viewModel.addCourseQuery.collectAsStateWithLifecycle()
-    val suggestions by viewModel.addCourseSuggestions.collectAsStateWithLifecycle()
-    val addableCount by viewModel.addableCourseCount.collectAsStateWithLifecycle()
+    val state by viewModel.addCourseUiState.collectAsStateWithLifecycle()
+    AddCourseContent(
+        state = state,
+        onEvent = viewModel::onAddCourseEvent,
+        modifier = modifier,
+    )
+}
+
+@Composable
+internal fun AddCourseContent(
+    state: AddCourseUiState,
+    onEvent: (AddCourseEvent) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val query = state.query
+    val suggestions = state.suggestions
+    val addableCount = state.addableCount
+    val enrolledSections = state.enrolledSections
 
     var showManualAddDialog by remember { mutableStateOf(false) }
     var groupPickerFor by remember {
@@ -102,30 +115,30 @@ fun AddCourseScreen(
             .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
         // Header, search, suggestions, full list and empty states all live in
-        // the testable content below; this screen only wires the ViewModel.
+        // the testable content below; this screen only wires the state/events.
         AddCourseDiscoveryContent(
             modifier = Modifier.weight(1f),
             query = query,
-            onQueryChange = { viewModel.onAddCourseQueryChange(it) },
+            onQueryChange = { onEvent(AddCourseEvent.QueryChange(it)) },
             addableCount = addableCount,
             hasCatalog = suggestions.isNotEmpty(),
             hasVisible = visible.isNotEmpty(),
             topSuggestions = topSuggestions,
             rest = rest,
             visible = visible,
-            onBack = { viewModel.navigateTo(AppDestination.COURSES) },
+            onBack = { onEvent(AddCourseEvent.Navigate(AppDestination.COURSES)) },
             onOpenManualAdd = { showManualAddDialog = true },
-            onOpenSettings = { viewModel.navigateTo(AppDestination.SETTINGS) },
-            onClearSearch = { viewModel.onAddCourseQueryChange("") },
-            onAdd = { viewModel.addCatalogCourseToMine(it) },
+            onOpenSettings = { onEvent(AddCourseEvent.Navigate(AppDestination.SETTINGS)) },
+            onClearSearch = { onEvent(AddCourseEvent.QueryChange("")) },
+            onAdd = { onEvent(AddCourseEvent.AddCatalogCourse(it)) },
             onShowGroups = { groupPickerFor = it }
         )
 
         groupPickerFor?.let { suggestion ->
             GroupPickerDialog(
                 suggestion = suggestion,
-                checkConflict = { viewModel.checkConflictForCandidate(it) },
-                onEnroll = { viewModel.toggleSectionEnrolled(it, true) },
+                checkConflict = { ScheduleEngine.findConflictWithCurrent(it, enrolledSections) },
+                onEnroll = { onEvent(AddCourseEvent.EnrollSection(it)) },
                 onDismiss = { groupPickerFor = null }
             )
         }
@@ -135,17 +148,19 @@ fun AddCourseScreen(
             AddCourseDialog(
                 onDismiss = { showManualAddDialog = false },
                 onConfirm = { name, code, dept, credits, secCode, instructor, examDate, examStart, examEnd, sessions ->
-                    viewModel.addManualCourse(
-                        name = name,
-                        code = code,
-                        department = dept,
-                        credits = credits,
-                        sectionCode = secCode,
-                        instructor = instructor,
-                        examDate = examDate,
-                        examStartTime = examStart,
-                        examEndTime = examEnd,
-                        sessions = sessions
+                    onEvent(
+                        AddCourseEvent.AddManualCourse(
+                            name = name,
+                            code = code,
+                            department = dept,
+                            credits = credits,
+                            sectionCode = secCode,
+                            instructor = instructor,
+                            examDate = examDate,
+                            examStartTime = examStart,
+                            examEndTime = examEnd,
+                            sessions = sessions,
+                        )
                     )
                     showManualAddDialog = false
                 }
@@ -186,7 +201,7 @@ internal fun AddCourseDiscoveryContent(
         backDescription = "بازگشت به دروس من",
         backTestTag = "add_course_back_button",
         trailing = {
-            Surface(
+            AuroraSurface(
                 shape = TermChinDesign.PillShape,
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -351,13 +366,12 @@ private fun SuggestionCard(
     val compatible = suggestion.status == SuggestionStatus.COMPATIBLE
     // Neutral card, like every other row in the app: compatibility is stated
     // by the chip below, not by tinting the whole surface.
-    Card(
+    AuroraSurface(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("discovery_card_${course.code}"),
         shape = TermChinDesign.CardShape,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             1.dp,
             MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
@@ -487,7 +501,7 @@ private fun CompatibilityChip(status: SuggestionStatus) {
         SuggestionStatus.NO_COMPATIBLE_GROUP -> MaterialTheme.colorScheme.onErrorContainer
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
-    Surface(
+    AuroraSurface(
         shape = TermChinDesign.ChipShape,
         color = container
     ) {
@@ -561,7 +575,7 @@ private fun GroupRow(
     onEnroll: () -> Unit
 ) {
     val section = group.section.section
-    Surface(
+    AuroraSurface(
         shape = TermChinDesign.RowShape,
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
@@ -665,7 +679,7 @@ private fun GroupVerdictChip(verdict: GroupVerdict) {
         GroupVerdict.CONFLICTING -> MaterialTheme.colorScheme.onErrorContainer
         GroupVerdict.INCOMPLETE_TIME_DATA -> MaterialTheme.colorScheme.onSurfaceVariant
     }
-    Surface(shape = TermChinDesign.ChipShape, color = container) {
+    AuroraSurface(shape = TermChinDesign.ChipShape, color = container) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),

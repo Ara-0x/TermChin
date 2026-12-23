@@ -21,7 +21,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
@@ -39,7 +38,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -57,7 +55,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ir.courseplanner.app.data.model.PassedCourse
+import ir.courseplanner.app.ui.AppDestination
 import ir.courseplanner.app.ui.CoursePlannerViewModel
+import ir.courseplanner.app.ui.presentation.passedcourses.PassedCoursesEvent
+import ir.courseplanner.app.ui.presentation.passedcourses.PassedCoursesUiState
+import ir.courseplanner.app.ui.theme.AuroraSurface
 import ir.courseplanner.app.ui.theme.TermChinDesign
 import ir.courseplanner.app.util.JalaliDate
 import ir.courseplanner.app.util.normalizeDigits
@@ -72,8 +74,22 @@ fun PassedCoursesScreen(
     viewModel: CoursePlannerViewModel,
     modifier: Modifier = Modifier
 ) {
-    val passedCourses by viewModel.passedCourses.collectAsStateWithLifecycle()
-    val totalCredits by viewModel.passedCourseCredits.collectAsStateWithLifecycle()
+    val state by viewModel.passedCoursesUiState.collectAsStateWithLifecycle()
+    PassedCoursesContent(
+        state = state,
+        onEvent = viewModel::onPassedCoursesEvent,
+        modifier = modifier,
+    )
+}
+
+@Composable
+internal fun PassedCoursesContent(
+    state: PassedCoursesUiState,
+    onEvent: (PassedCoursesEvent) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val passedCourses = state.passedCourses
+    val totalCredits = state.totalCredits
 
     var query by remember { mutableStateOf("") }
     var editorFor by remember { mutableStateOf<PassedCourse?>(null) }
@@ -92,6 +108,7 @@ fun PassedCoursesScreen(
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
+        containerColor = androidx.compose.ui.graphics.Color.Transparent,
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 onClick = { showAddDialog = true },
@@ -116,7 +133,7 @@ fun PassedCoursesScreen(
                 PassedCoursesHeader(
                     count = passedCourses.size,
                     totalCredits = totalCredits,
-                    onBack = { viewModel.navigateTo(ir.courseplanner.app.ui.AppDestination.COURSES) }
+                    onBack = { onEvent(PassedCoursesEvent.Navigate(AppDestination.COURSES)) }
                 )
             }
             item {
@@ -169,9 +186,28 @@ fun PassedCoursesScreen(
             onDismiss = { showAddDialog = false; editorFor = null },
             onConfirm = { code, name, credits, grade, term, note ->
                 if (editing == null) {
-                    viewModel.addPassedCourse(code, name, credits, grade, term, note)
+                    onEvent(
+                        PassedCoursesEvent.AddPassedCourse(
+                            code = code,
+                            name = name,
+                            credits = credits,
+                            grade = grade,
+                            termLabel = term,
+                            note = note,
+                        )
+                    )
                 } else {
-                    viewModel.updatePassedCourse(editing.id, code, name, credits, grade, term, note)
+                    onEvent(
+                        PassedCoursesEvent.UpdatePassedCourse(
+                            id = editing.id,
+                            code = code,
+                            name = name,
+                            credits = credits,
+                            grade = grade,
+                            termLabel = term,
+                            note = note,
+                        )
+                    )
                 }
                 showAddDialog = false
                 editorFor = null
@@ -189,7 +225,7 @@ fun PassedCoursesScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        viewModel.deletePassedCourse(target.id, target.name)
+                        onEvent(PassedCoursesEvent.DeletePassedCourse(target.id, target.name))
                         deleteTarget = null
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
@@ -216,7 +252,7 @@ private fun PassedCoursesHeader(
             backDescription = "بازگشت"
         )
 
-        Surface(
+        AuroraSurface(
             modifier = Modifier.fillMaxWidth(),
             shape = TermChinDesign.CardShape,
             color = MaterialTheme.colorScheme.surface,
@@ -272,7 +308,7 @@ private fun PassedCourseCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
-    Surface(
+    AuroraSurface(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("passed_course_${course.code}"),
@@ -358,7 +394,7 @@ private fun PassedCourseCard(
 
 @Composable
 private fun EmptyPassedCourses(hasAny: Boolean) {
-    Surface(
+    AuroraSurface(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 24.dp),

@@ -1,16 +1,13 @@
 package ir.courseplanner.app.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,7 +18,6 @@ import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -35,6 +31,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ir.courseplanner.app.data.model.AttendanceStats
 import ir.courseplanner.app.data.model.SectionWithDetails
+import ir.courseplanner.app.ui.theme.AuroraCard
+import ir.courseplanner.app.ui.theme.AuroraIconBadge
+import ir.courseplanner.app.ui.theme.AuroraTone
 import ir.courseplanner.app.ui.theme.TermChinDesign
 import ir.courseplanner.app.ui.theme.pressScale
 import ir.courseplanner.app.util.JalaliDate
@@ -58,7 +57,7 @@ fun AttendanceSummaryCard(
     if (courses.isEmpty()) return
 
     val pressInteraction = remember { MutableInteractionSource() }
-    Surface(
+    AuroraCard(
         modifier = modifier
             .fillMaxWidth()
             .then(
@@ -75,23 +74,20 @@ fun AttendanceSummaryCard(
                 }
             )
             .testTag("attendance_summary_card"),
-        shape = TermChinDesign.CardShape,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+        tone = AuroraTone.Glass,
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(
-                    Icons.Default.EventAvailable,
+                AuroraIconBadge(
+                    icon = Icons.Default.EventAvailable,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(TermChinDesign.IconMd)
+                    size = 30.dp,
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(

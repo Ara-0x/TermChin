@@ -33,10 +33,8 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -51,7 +49,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -72,6 +69,7 @@ import ir.courseplanner.app.engine.ScheduleEngine
 import ir.courseplanner.app.ui.theme.CourseColorListDark
 import ir.courseplanner.app.ui.theme.CourseColorListLight
 import ir.courseplanner.app.ui.theme.TermChinDesign
+import ir.courseplanner.app.ui.theme.AuroraSurface
 
 data class TimetableItem(
     val section: SectionWithDetails,
@@ -184,7 +182,7 @@ fun WeeklyTimetable(
                 }
             }
 
-            Surface(
+            AuroraSurface(
                 shape = TermChinDesign.ControlShape,
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                 border = androidx.compose.foundation.BorderStroke(
@@ -269,7 +267,7 @@ fun WeeklyTimetable(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Surface(
+                AuroraSurface(
                     shape = TermChinDesign.PillShape,
                     color = MaterialTheme.colorScheme.primaryContainer
                 ) {
@@ -375,7 +373,7 @@ fun WeeklyTimetable(
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Surface(
+                    AuroraSurface(
                         shape = TermChinDesign.ControlShape,
                         color = item.color.copy(alpha = 0.08f),
                         border = androidx.compose.foundation.BorderStroke(1.dp, item.color.copy(alpha = 0.3f))
@@ -531,7 +529,7 @@ private fun TimetableGridView(
     val headerHeight = 38.dp
     val rowGap = 3.dp
 
-    Surface(
+    AuroraSurface(
         modifier = Modifier
             .fillMaxWidth(),
         shape = TermChinDesign.CardShape,
@@ -707,7 +705,7 @@ private fun ClassBlock(
     isMultiple: Boolean = false,
     dimmed: Boolean = false
 ) {
-    Surface(
+    AuroraSurface(
         modifier = Modifier
             .fillMaxWidth()
             .alpha(if (dimmed) 0.45f else 1f)
@@ -1065,7 +1063,7 @@ private fun TimetableDayView(
                 // buckets — because buckets are a display grid, not session
                 // boundaries.
                 dayItems.forEach { item ->
-                        Surface(
+                        AuroraSurface(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .alpha(
@@ -1114,7 +1112,7 @@ private fun TimetableDayView(
                                             softWrap = false
                                         )
                                         if (item.session.weekType != WeekType.EVERY_WEEK) {
-                                            Surface(
+                                            AuroraSurface(
                                                 shape = TermChinDesign.MicroShape,
                                                 color = item.color.copy(alpha = 0.15f)
                                             ) {
@@ -1181,7 +1179,7 @@ private fun TimetableDayView(
                                 Spacer(modifier = Modifier.width(8.dp))
 
                                 // Time badge on right
-                                Surface(
+                                AuroraSurface(
                                     shape = TermChinDesign.ControlShape,
                                     color = item.color.copy(alpha = 0.12f),
                                     border = androidx.compose.foundation.BorderStroke(1.dp, item.color.copy(alpha = 0.3f))

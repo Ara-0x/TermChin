@@ -27,7 +27,6 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -53,6 +52,7 @@ import ir.courseplanner.app.ui.theme.SuccessGreenDark
 import ir.courseplanner.app.ui.theme.SuccessGreenLight
 import ir.courseplanner.app.ui.theme.TermChinDesign
 import ir.courseplanner.app.ui.theme.isDarkTheme
+import ir.courseplanner.app.ui.theme.AuroraSurface
 
 @Composable
 fun ConflictBanner(
@@ -65,7 +65,7 @@ fun ConflictBanner(
     var isExpanded by remember { mutableStateOf(false) }
 
     if (!hasEnrolledCourses) {
-        Surface(
+        AuroraSurface(
             modifier = modifier
                 .fillMaxWidth()
                 .testTag("empty_schedule_banner"),
@@ -112,7 +112,7 @@ fun ConflictBanner(
         (if (isDark) SuccessGreenDark else SuccessGreenLight).copy(alpha = 0.4f)
     }
 
-    Surface(
+    AuroraSurface(
         modifier = modifier
             .fillMaxWidth()
             .clickable(enabled = hasConflict) { isExpanded = !isExpanded }
@@ -192,7 +192,7 @@ fun ConflictBanner(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     conflicts.forEachIndexed { index, conflict ->
-                        Surface(
+                        AuroraSurface(
                             shape = TermChinDesign.ControlShape,
                             color = MaterialTheme.colorScheme.surface,
                             border = androidx.compose.foundation.BorderStroke(

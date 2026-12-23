@@ -1,12 +1,7 @@
 package ir.courseplanner.app.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,7 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -37,10 +31,7 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -48,7 +39,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -83,25 +73,42 @@ import ir.courseplanner.app.ui.AppDestination
 import ir.courseplanner.app.ui.CoursePlannerViewModel
 import ir.courseplanner.app.ui.components.PageHeader
 import ir.courseplanner.app.ui.components.WeeklyTimetable
+import ir.courseplanner.app.ui.presentation.schedule.ScheduleEvent
+import ir.courseplanner.app.ui.presentation.schedule.ScheduleUiState
+import ir.courseplanner.app.ui.theme.AuroraSurface
 import ir.courseplanner.app.ui.theme.BookmarkAmberDark
 import ir.courseplanner.app.ui.theme.BookmarkAmberLight
 import ir.courseplanner.app.ui.theme.TermChinDesign
 import ir.courseplanner.app.ui.theme.isDarkTheme
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ScheduleScreen(
     viewModel: CoursePlannerViewModel,
     modifier: Modifier = Modifier
 ) {
-    val generationState by viewModel.generationState.collectAsStateWithLifecycle()
-    val isGenerating by viewModel.isGenerating.collectAsStateWithLifecycle()
+    val state by viewModel.scheduleUiState.collectAsStateWithLifecycle()
+    ScheduleContent(
+        state = state,
+        onEvent = viewModel::onScheduleEvent,
+        modifier = modifier,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+internal fun ScheduleContent(
+    state: ScheduleUiState,
+    onEvent: (ScheduleEvent) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val generationState = state.generationState
+    val isGenerating = state.isGenerating
     val isDark = isDarkTheme()
-    val optimizationPref by viewModel.optimizationPreference.collectAsStateWithLifecycle()
-    val plannerConstraints by viewModel.plannerConstraints.collectAsStateWithLifecycle()
-    val coursesWithSections by viewModel.coursesWithSections.collectAsStateWithLifecycle()
-    val preferences by viewModel.userPreferences.collectAsStateWithLifecycle()
-    val attendanceRecords by viewModel.attendanceRecords.collectAsStateWithLifecycle()
+    val optimizationPref = state.optimizationPreference
+    val plannerConstraints = state.plannerConstraints
+    val coursesWithSections = state.coursesWithSections
+    val preferences = state.preferences
+    val attendanceRecords = state.attendanceRecords
     var attendanceTarget by remember { mutableStateOf<TimetableItem?>(null) }
     var showConstraintsSheet by remember { mutableStateOf(false) }
     val selectedCourses = coursesWithSections.filter { it.course.isSelectedForGeneration }
@@ -128,7 +135,7 @@ fun ScheduleScreen(
         // Optimization Preference Selector — one row per strategy, the selected
         // row highlighted and explained in place, so the choice reads as a
         // decision rather than a strip of anonymous chips.
-        Surface(
+        AuroraSurface(
             modifier = Modifier.fillMaxWidth(),
             shape = TermChinDesign.CardShape,
             color = MaterialTheme.colorScheme.surface,
@@ -156,7 +163,7 @@ fun ScheduleScreen(
 
                 OptimizationPreference.values().forEach { pref ->
                     val isSelected = optimizationPref == pref
-                    Surface(
+                    AuroraSurface(
                         shape = TermChinDesign.RowShape,
                         color = if (isSelected) {
                             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
@@ -177,7 +184,7 @@ fun ScheduleScreen(
                             .selectable(
                                 selected = isSelected,
                                 role = Role.RadioButton,
-                                onClick = { viewModel.setOptimizationPreference(pref) }
+                                onClick = { onEvent(ScheduleEvent.SetOptimizationPreference(pref)) }
                             )
                     ) {
                         Row(
@@ -215,7 +222,7 @@ fun ScheduleScreen(
         }
 
         // Target Courses Summary Card
-        Surface(
+        AuroraSurface(
             modifier = Modifier.fillMaxWidth(),
             shape = TermChinDesign.CardShape,
             color = MaterialTheme.colorScheme.surface,
@@ -232,7 +239,7 @@ fun ScheduleScreen(
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    Surface(
+                    AuroraSurface(
                         shape = TermChinDesign.ChipShape,
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
                     ) {
@@ -255,7 +262,7 @@ fun ScheduleScreen(
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                     OutlinedButton(
-                        onClick = { viewModel.navigateTo(AppDestination.COURSES) },
+                        onClick = { onEvent(ScheduleEvent.Navigate(AppDestination.COURSES)) },
                         modifier = Modifier.fillMaxWidth(),
                         shape = TermChinDesign.RowShape
                     ) {
@@ -264,7 +271,7 @@ fun ScheduleScreen(
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         selectedCourses.forEach { cws ->
-                            Surface(
+                            AuroraSurface(
                                 shape = TermChinDesign.ControlShape,
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
                                 modifier = Modifier.fillMaxWidth()
@@ -331,18 +338,28 @@ fun ScheduleScreen(
                         ActiveConstraintChips(
                             constraints = plannerConstraints,
                             selectedCourses = selectedCourses,
-                            onRemoveBlockedSlot = viewModel::removeBlockedSlot,
-                            onClearLockedGroup = viewModel::clearLockedGroup,
-                            onSetInstructorBanned = viewModel::setInstructorBanned,
-                            onSetInstructorPreferred = viewModel::setInstructorPreferred,
-                            onSetMaxDaysPerWeek = viewModel::setMaxDaysPerWeek
+                            onRemoveBlockedSlot = {
+                                onEvent(ScheduleEvent.RemoveBlockedSlot(it))
+                            },
+                            onClearLockedGroup = {
+                                onEvent(ScheduleEvent.ClearLockedGroup(it))
+                            },
+                            onSetInstructorBanned = { name, banned ->
+                                onEvent(ScheduleEvent.SetInstructorBanned(name, banned))
+                            },
+                            onSetInstructorPreferred = { name, preferred ->
+                                onEvent(ScheduleEvent.SetInstructorPreferred(name, preferred))
+                            },
+                            onSetMaxDaysPerWeek = {
+                                onEvent(ScheduleEvent.SetMaxDaysPerWeek(it))
+                            }
                         )
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
 
                     Button(
-                        onClick = { viewModel.runScheduleGenerator() },
+                        onClick = { onEvent(ScheduleEvent.Generate) },
                         // Disabled while searching: the previous result stays on
                         // screen and the label says what is happening, so the
                         // screen neither looks frozen nor accepts a second run.
@@ -378,7 +395,7 @@ fun ScheduleScreen(
                 // No conflict-free schedules found; explain structured
                 // constraint removals per affected course when present.
                 val removalLines = constraintRemovalLines(generationState.constraintRemovals)
-                Surface(
+                AuroraSurface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = TermChinDesign.CardShape,
                     color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f),
@@ -419,7 +436,7 @@ fun ScheduleScreen(
                     ir.courseplanner.app.engine.ScheduleEngine.findExamWarnings(currentScored.schedule)
                 }
 
-                Surface(
+                AuroraSurface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = TermChinDesign.CardShape,
                     color = MaterialTheme.colorScheme.surface,
@@ -435,7 +452,7 @@ fun ScheduleScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            IconButton(onClick = { viewModel.previousCombination() }) {
+                            IconButton(onClick = { onEvent(ScheduleEvent.PreviousCombination) }) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "برنامهٔ قبلی")
                             }
 
@@ -488,7 +505,7 @@ fun ScheduleScreen(
                                 }
                             }
 
-                            IconButton(onClick = { viewModel.nextCombination() }) {
+                            IconButton(onClick = { onEvent(ScheduleEvent.NextCombination) }) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "برنامهٔ بعدی")
                             }
                         }
@@ -514,7 +531,7 @@ fun ScheduleScreen(
                         }
                         if (noticeText.isNotEmpty()) {
                             Spacer(modifier = Modifier.height(10.dp))
-                            Surface(
+                            AuroraSurface(
                                 shape = TermChinDesign.ControlShape,
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                                 modifier = Modifier.fillMaxWidth()
@@ -552,7 +569,7 @@ fun ScheduleScreen(
 
                         if (currentWarnings.isNotEmpty()) {
                             Spacer(modifier = Modifier.height(10.dp))
-                            Surface(
+                            AuroraSurface(
                                 shape = TermChinDesign.ControlShape,
                                 color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
                                 border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.3f)),
@@ -643,7 +660,7 @@ fun ScheduleScreen(
                         // (some selected course has no usable group): applying it
                         // would replace a complete program with a partial one.
                         Button(
-                            onClick = { viewModel.applyCurrentGeneratedSchedule() },
+                            onClick = { onEvent(ScheduleEvent.ApplyGeneratedSchedule) },
                             enabled = generationState.canApplyCurrent,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -696,14 +713,28 @@ fun ScheduleScreen(
             PlannerConstraintsSheet(
                 constraints = plannerConstraints,
                 selectedCourses = selectedCourses,
-                onAddBlockedSlot = viewModel::addBlockedSlot,
-                onRemoveBlockedSlot = viewModel::removeBlockedSlot,
-                onSetLockedGroup = viewModel::setLockedGroup,
-                onClearLockedGroup = viewModel::clearLockedGroup,
-                onSetInstructorBanned = viewModel::setInstructorBanned,
-                onSetInstructorPreferred = viewModel::setInstructorPreferred,
-                onSetMaxDaysPerWeek = viewModel::setMaxDaysPerWeek,
-                onClearAll = viewModel::clearPlannerConstraints,
+                onAddBlockedSlot = { day, start, end ->
+                    onEvent(ScheduleEvent.AddBlockedSlot(day, start, end))
+                },
+                onRemoveBlockedSlot = {
+                    onEvent(ScheduleEvent.RemoveBlockedSlot(it))
+                },
+                onSetLockedGroup = { courseId, sectionId ->
+                    onEvent(ScheduleEvent.SetLockedGroup(courseId, sectionId))
+                },
+                onClearLockedGroup = {
+                    onEvent(ScheduleEvent.ClearLockedGroup(it))
+                },
+                onSetInstructorBanned = { name, banned ->
+                    onEvent(ScheduleEvent.SetInstructorBanned(name, banned))
+                },
+                onSetInstructorPreferred = { name, preferred ->
+                    onEvent(ScheduleEvent.SetInstructorPreferred(name, preferred))
+                },
+                onSetMaxDaysPerWeek = {
+                    onEvent(ScheduleEvent.SetMaxDaysPerWeek(it))
+                },
+                onClearAll = { onEvent(ScheduleEvent.ClearPlannerConstraints) },
                 onDismiss = { showConstraintsSheet = false }
             )
         }
@@ -752,21 +783,29 @@ fun ScheduleScreen(
             blockedReason = reason,
             onDismiss = { attendanceTarget = null },
             onSave = { epochDay, status, note ->
-                viewModel.markAttendance(
-                    sectionId = section.section.id,
-                    dateEpochDay = epochDay,
-                    startTime = session.startTime,
-                    endTime = session.endTime,
-                    status = status,
-                    note = note
+                onEvent(
+                    ScheduleEvent.MarkAttendance(
+                        sectionId = section.section.id,
+                        dateEpochDay = epochDay,
+                        startTime = session.startTime,
+                        endTime = session.endTime,
+                        status = status,
+                        note = note,
+                    )
                 )
                 attendanceTarget = null
             },
             onClear = {
-                viewModel.clearAttendance(section.section.id, occurrence, session.startTime)
+                onEvent(
+                    ScheduleEvent.ClearAttendance(
+                        sectionId = section.section.id,
+                        dateEpochDay = occurrence,
+                        startTime = session.startTime,
+                    )
+                )
                 attendanceTarget = null
             },
-            onDeleteHistory = { viewModel.deleteAttendance(it) }
+            onDeleteHistory = { onEvent(ScheduleEvent.DeleteAttendance(it)) }
         )
     }
 }
@@ -838,7 +877,7 @@ private fun MetricBox(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     modifier: Modifier = Modifier
 ) {
-    Surface(
+    AuroraSurface(
         shape = TermChinDesign.RowShape,
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),

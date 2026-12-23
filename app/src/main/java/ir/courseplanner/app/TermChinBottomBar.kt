@@ -7,6 +7,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,20 +39,24 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import ir.courseplanner.app.ui.AppDestination
 import ir.courseplanner.app.ui.theme.TermChinDesign
+import ir.courseplanner.app.ui.theme.isDarkTheme
 
 private data class NavEntry(
     val destination: AppDestination,
@@ -94,6 +99,20 @@ fun TermChinBottomBar(
         .indexOfFirst { it.destination == current }
         .coerceAtLeast(0)
 
+    val scheme = MaterialTheme.colorScheme
+    val dark = isDarkTheme()
+    val shape = RoundedCornerShape(28.dp)
+    val glassTop = scheme.surface.copy(alpha = if (dark) 0.86f else 0.90f)
+    val glassBottom = lerp(scheme.surface, scheme.primaryContainer, if (dark) 0.10f else 0.16f)
+        .copy(alpha = if (dark) 0.80f else 0.86f)
+    val borderBrush = Brush.linearGradient(
+        listOf(
+            Color.White.copy(alpha = if (dark) 0.20f else 0.85f),
+            scheme.outlineVariant.copy(alpha = if (dark) 0.45f else 0.55f),
+            scheme.primary.copy(alpha = if (dark) 0.28f else 0.18f),
+        )
+    )
+
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -101,13 +120,23 @@ fun TermChinBottomBar(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
-        Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 0.dp,
-            shadowElevation = 12.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-            modifier = Modifier.fillMaxWidth()
+        // Aurora glass pill: translucent vertical fill, light-catching gradient
+        // edge and one soft accent-tinted shadow. The selected pill stays on
+        // primaryContainer so its label keeps the guarded onPrimaryContainer
+        // contrast ratio in every palette and both modes.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .shadow(
+                    elevation = 14.dp,
+                    shape = shape,
+                    clip = false,
+                    ambientColor = scheme.primary.copy(alpha = if (dark) 0.28f else 0.16f),
+                    spotColor = scheme.primary.copy(alpha = if (dark) 0.22f else 0.12f),
+                )
+                .clip(shape)
+                .background(Brush.verticalGradient(listOf(glassTop, glassBottom)))
+                .border(BorderStroke(1.dp, borderBrush), shape)
         ) {
             BoxWithConstraints(
                 modifier = Modifier
@@ -137,7 +166,19 @@ fun TermChinBottomBar(
                         .width(itemWidth)
                         .height(BAR_HEIGHT)
                         .clip(RoundedCornerShape(INDICATOR_RADIUS))
-                        .background(MaterialTheme.colorScheme.primaryContainer)
+                        .background(scheme.primaryContainer)
+                        .border(
+                            BorderStroke(
+                                1.dp,
+                                Brush.linearGradient(
+                                    listOf(
+                                        scheme.primary.copy(alpha = 0.30f),
+                                        scheme.tertiary.copy(alpha = 0.18f),
+                                    )
+                                )
+                            ),
+                            RoundedCornerShape(INDICATOR_RADIUS)
+                        )
                 )
                 Row(
                     modifier = Modifier

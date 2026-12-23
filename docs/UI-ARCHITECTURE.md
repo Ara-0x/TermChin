@@ -1,0 +1,117 @@
+# UI architecture — Aurora design system & UDF/MVI presentation layer
+
+This document explains how screens in TermChin are structured today: the visual
+system (`ui/theme/Aurora.kt`) and the unidirectional state/event layer
+(`ui/mvi` + `ui/presentation`). Both are additive: Room schema, backups,
+imports/exports, reminders, widgets and "Open with TermChin" behaviour are
+unchanged.
+
+## 1. Aurora visual system
+
+Aurora is a soft, layered look built on top of the existing Material 3 colour
+palettes. It never replaces semantic colour roles with raw decoration:
+
+- **Text, icons and controls** keep using `MaterialTheme.colorScheme` roles so
+  light/dark palettes stay WCAG AA. `AppThemePaletteTest` still enforces
+  achromatic chrome (chroma ≤ 6), chromatic accents (chroma ≥ 30), hue
+  separation (≥ 20°) and contrast.
+- **Atmosphere lives in backgrounds, borders and decorative accents**:
+  - `AuroraBackground` paints the soft multi-stop page backdrop behind the whole
+    app shell (`MainActivity`).
+  - `AuroraTone` (`Glass`, `Hero`, `Accent`, `Danger`, `Quiet`) selects the
+    tint, border and shadow preset for `AuroraCard` / `AuroraSurface`.
+  - `auroraAccentBrush()` / `auroraSoftBrush()` provide directional gradient
+    brushes for progress bars, accent rails and indicators.
+  - `AuroraIconBadge` gives section icons a tinted rounded container;
+    `AuroraSectionHeader` pairs badge + title + optional action.
+  - `AuroraTokens` centralises radii, spacing, border alphas and elevation so
+    new UI reads from one scale instead of ad-hoc literals.
+
+### Surfaces
+
+`AuroraSurface` is the drop-in replacement for `Surface`:
+
+- **Full-card shapes** (`CardShape`, `HeroShape`, `PlannerShape`, checked by
+  `isCardShape`) render the Aurora glass gradient, hairline border and soft
+  shadow.
+- **Compact shapes** (chips, rows, inputs, `CircleShape`) delegate to stock
+  Material `Surface` so contrast and ripple behaviour stay predictable.
+- A caller-supplied `border` is preserved verbatim.
+- Clickable and non-clickable overloads exist; the clickable one accepts an
+  optional `MutableInteractionSource`.
+
+`AuroraCard` bundles the same surface with a default 14 dp content padding for
+the hero/dashboard cards. `Theme.kt` wires `TermChinShapes` so components share
+the shape scale (`CardShape`, `RowShape`, `ControlShape`, `ChipShape`,
+`MicroShape`, `PillShape`).
+
+### Migration rule
+
+Screens should not build raw `Surface`/`Card` cards anymore. Use `AuroraSurface`
+(or `AuroraCard` for primary dashboard cards). Keep stock Material `Surface`
+only for non-card rows/pills where a flat role-coloured background is intended.
+
+## 2. UDF/MVI presentation layer
+
+Each feature screen has a small contract and the ViewModel exposes one state
+flow + one event sink:
+
+```
+ui/presentation/<feature>/<Feature>Contract.kt
+    data class <Feature>UiState(...) : UiState        // immutable snapshot
+    sealed interface <Feature>Event : UiEvent         // user intents
+
+CoursePlannerViewModel
+    val <feature>UiState: StateFlow<<Feature>UiState> // combine(...).stateIn(WhileSubscribed(5000))
+    fun on<Feature>Event(event: <Feature>Event)       // maps event → existing action
+
+ui/screens/<Feature>Screen.kt
+    @Composable fun <Feature>Screen(viewModel, modifier) {
+        val state by viewModel.<feature>UiState.collectAsStateWithLifecycle()
+        <Feature>Content(state, viewModel::on<Feature>Event, modifier)
+    }
+    @Composable internal fun <Feature>Content(state, onEvent, modifier)
+```
+
+Key points:
+
+- **`*Content` is pure UI.** It takes state + `onEvent`, never a ViewModel, so
+  it can be previewed, screenshotted or tested with any state snapshot.
+- **The wrapper is thin.** `<Feature>Screen` only collects the flow and forwards
+  events; existing tests and screenshot harnesses that call `Screen(viewModel)`
+  keep working unchanged.
+- **UI-only local state stays local.** Dialog visibility, search text fields,
+  scroll state, expanded sections and similar ephemeral state remain
+  `remember`ed inside `*Content`; only durable domain data goes through the
+  contract.
+- **Pure queries may read state.** For example conflict previews in group
+  pickers use `ScheduleEngine.findConflictWithCurrent(candidate, state.enrolledSections)`
+  instead of calling back into the ViewModel.
+- **Effects/actions are unchanged.** Event handlers call the exact same
+  ViewModel methods as before, so persistence, error messages and tests are
+  preserved.
+
+### Base types
+
+`ui/mvi/Mvi.kt` defines the marker interfaces `UiState`, `UiEvent`, `UiEffect`
+and the optional `MviStore<S, E>` contract. The current screens use the
+StateFlow + event-sink style above; `MviStore` is available for features that
+need an encapsulated store later.
+
+### Features covered
+
+Contracts exist for: app shell (`presentation/app`), home
+(`presentation/home`), add course (`presentation/addcourse`), courses
+(`presentation/courses`), schedule (`presentation/schedule`), documents
+(`presentation/documents`), attendance (`presentation/attendance`), passed
+courses (`presentation/passedcourses`), academic records
+(`presentation/records`), end term (`presentation/endterm`) and settings
+(`presentation/settings`).
+
+### Adding a new screen or action
+
+1. Add the state fields and events to the feature contract.
+2. Extend the `combine(...)` pipeline and `when` mapping in the ViewModel.
+3. Consume `state` and emit `Event`s from `*Content`; do not reference
+   `viewModel` inside it.
+4. Build cards with `AuroraSurface`/`AuroraCard` and semantic Material colours.

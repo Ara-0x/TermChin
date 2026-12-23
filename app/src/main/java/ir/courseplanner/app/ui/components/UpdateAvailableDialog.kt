@@ -31,7 +31,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -56,6 +55,7 @@ import ir.courseplanner.app.update.UpdateFailure
 import ir.courseplanner.app.util.JalaliDate
 import java.util.Locale
 import kotlin.math.roundToInt
+import ir.courseplanner.app.ui.theme.AuroraSurface
 
 /**
  * One-shot "a new version exists" prompt, shown at most once per released version.
@@ -67,6 +67,7 @@ import kotlin.math.roundToInt
  *
  * The download happens inside the app ([UpdateDownloadState]) with live
  * progress, a checksum check and a package check; the finished file is then
+
  * handed to Android's own installer, which asks for the final confirmation.
  * "بعداً" dismisses silently and cancels any running transfer — there is no nag
  * and no manual check button.
@@ -135,7 +136,7 @@ internal fun UpdateDialogContent(
     // buttons off a short screen or a large font scale.
     val maxCardHeight = (LocalConfiguration.current.screenHeightDp * 0.86f).dp
 
-    Surface(
+    AuroraSurface(
         modifier = modifier
             .fillMaxWidth()
             .widthIn(max = 460.dp)
@@ -189,7 +190,7 @@ internal fun UpdateDialogContent(
 
             Spacer(modifier = Modifier.height(18.dp))
 
-            Surface(
+            AuroraSurface(
                 shape = TermChinDesign.RowShape,
                 color = MaterialTheme.colorScheme.surfaceVariant,
                 modifier = Modifier.fillMaxWidth()
@@ -229,7 +230,7 @@ internal fun UpdateDialogContent(
                 color = MaterialTheme.colorScheme.onSurface
             )
             Spacer(modifier = Modifier.height(8.dp))
-            Surface(
+            AuroraSurface(
                 shape = TermChinDesign.RowShape,
                 color = MaterialTheme.colorScheme.tinted(
                     MaterialTheme.colorScheme.surfaceVariant,
@@ -615,7 +616,7 @@ private fun VersionSide(
         )
         Spacer(modifier = Modifier.height(4.dp))
         if (highlighted) {
-            Surface(
+            AuroraSurface(
                 shape = TermChinDesign.PillShape,
                 color = MaterialTheme.colorScheme.primaryContainer
             ) {
@@ -661,6 +662,7 @@ internal fun failureMessage(failure: UpdateFailure): String = when (failure) {
     UpdateFailure.NOT_AN_APK ->
         "فایل دریافتی یک بستهٔ معتبر اندروید نبود و نصب نشد."
     UpdateFailure.WRONG_PACKAGE ->
+
         "این بسته به ترم‌چین تعلق ندارد و نصب نمی‌شود."
     UpdateFailure.OLD_VERSION ->
         "این بسته از نسخهٔ نصب‌شده قدیمی‌تر است."

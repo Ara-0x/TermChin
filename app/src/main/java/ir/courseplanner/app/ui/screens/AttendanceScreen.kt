@@ -27,7 +27,6 @@ import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -51,6 +50,9 @@ import ir.courseplanner.app.ui.CoursePlannerViewModel
 import ir.courseplanner.app.ui.components.AttendanceSheet
 import ir.courseplanner.app.ui.components.formatEpochDayFa
 import ir.courseplanner.app.ui.components.statusColor
+import ir.courseplanner.app.ui.presentation.attendance.AttendanceEvent
+import ir.courseplanner.app.ui.presentation.attendance.AttendanceUiState
+import ir.courseplanner.app.ui.theme.AuroraSurface
 import ir.courseplanner.app.ui.theme.TermChinDesign
 import ir.courseplanner.app.util.JalaliDate
 
@@ -77,9 +79,23 @@ fun AttendanceScreen(
     viewModel: CoursePlannerViewModel,
     modifier: Modifier = Modifier
 ) {
-    val enrolledSections by viewModel.enrolledSections.collectAsStateWithLifecycle()
-    val attendanceRecords by viewModel.attendanceRecords.collectAsStateWithLifecycle()
-    val preferences by viewModel.userPreferences.collectAsStateWithLifecycle()
+    val state by viewModel.attendanceUiState.collectAsStateWithLifecycle()
+    AttendanceContent(
+        state = state,
+        onEvent = viewModel::onAttendanceEvent,
+        modifier = modifier,
+    )
+}
+
+@Composable
+internal fun AttendanceContent(
+    state: AttendanceUiState,
+    onEvent: (AttendanceEvent) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val enrolledSections = state.enrolledSections
+    val attendanceRecords = state.attendanceRecords
+    val preferences = state.preferences
 
     val sectionById = remember(enrolledSections) {
         enrolledSections.associateBy { it.section.id }
@@ -108,7 +124,7 @@ fun AttendanceScreen(
             TermPageHeader(
                 title = "حضور و غیاب",
                 subtitle = "فقط غیبت‌ها، بدون شمارش حضور؛ هر غیبت را می‌توانی ویرایش کنی.",
-                onBack = { viewModel.navigateTo(AppDestination.HOME) },
+                onBack = { onEvent(AttendanceEvent.Navigate(AppDestination.HOME)) },
                 backDescription = "بازگشت به خانه"
             )
         }
@@ -124,7 +140,7 @@ fun AttendanceScreen(
         if (courses.isEmpty()) {
             item {
                 EmptyAttendanceCard(
-                    onOpenCourses = { viewModel.navigateTo(AppDestination.COURSES) }
+                    onOpenCourses = { onEvent(AttendanceEvent.Navigate(AppDestination.COURSES)) }
                 )
             }
         } else {
@@ -176,22 +192,30 @@ fun AttendanceScreen(
                 blockedReason = null,
                 onDismiss = { editTarget = null },
                 onSave = { epochDay, status, note ->
-                    viewModel.markAttendance(
-                        sectionId = section.section.id,
-                        dateEpochDay = epochDay,
-                        startTime = record.startTime,
-                        endTime = record.endTime,
-                        status = status,
-                        note = note
+                    onEvent(
+                        AttendanceEvent.MarkAttendance(
+                            sectionId = section.section.id,
+                            dateEpochDay = epochDay,
+                            startTime = record.startTime,
+                            endTime = record.endTime,
+                            status = status,
+                            note = note,
+                        )
                     )
                     editTarget = null
                 },
                 onClear = {
-                    viewModel.clearAttendance(section.section.id, record.dateEpochDay, record.startTime)
+                    onEvent(
+                        AttendanceEvent.ClearAttendance(
+                            sectionId = section.section.id,
+                            dateEpochDay = record.dateEpochDay,
+                            startTime = record.startTime,
+                        )
+                    )
                     editTarget = null
                 },
                 onDeleteHistory = { id ->
-                    viewModel.deleteAttendance(id)
+                    onEvent(AttendanceEvent.DeleteAttendance(id))
                     if (id == record.id) editTarget = null
                 }
             )
@@ -227,7 +251,7 @@ private fun AbsenceOverviewCard(
     // Neutral when nothing is recorded, error-tinted once absences exist: the
     // card only raises its voice when there is something to look at.
     val hasAbsences = totalAbsences > 0
-    Surface(
+    AuroraSurface(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("attendance_overview_card"),
@@ -303,7 +327,7 @@ private fun CourseAbsenceCard(
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant
     }
-    Surface(
+    AuroraSurface(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("attendance_course_${course.courseId}"),
@@ -449,7 +473,7 @@ private fun AttendanceRecordRow(
 
 @Composable
 private fun EmptyAttendanceCard(onOpenCourses: () -> Unit) {
-    Surface(
+    AuroraSurface(
         modifier = Modifier.fillMaxWidth(),
         shape = TermChinDesign.CardShape,
         color = MaterialTheme.colorScheme.surface,

@@ -9,15 +9,9 @@ import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,7 +29,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -45,7 +38,6 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.FolderOpen
@@ -55,14 +47,10 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.outlined.BookmarkBorder
-import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -96,8 +84,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -125,45 +111,62 @@ import ir.courseplanner.app.data.model.DocumentWithCourse
 import ir.courseplanner.app.ui.AppDestination
 import ir.courseplanner.app.ui.CoursePlannerViewModel
 import ir.courseplanner.app.ui.components.PageHeader
+import ir.courseplanner.app.ui.presentation.documents.DocumentsEvent
+import ir.courseplanner.app.ui.presentation.documents.DocumentsUiState
 import ir.courseplanner.app.ui.screens.courses.FilterLabelRow
+import ir.courseplanner.app.ui.theme.AuroraSurface
 import ir.courseplanner.app.ui.theme.TermChinDesign
 import ir.courseplanner.app.util.JalaliDate
 import java.util.Calendar
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DocumentsScreen(
     viewModel: CoursePlannerViewModel,
     modifier: Modifier = Modifier
 ) {
+    val state by viewModel.documentsUiState.collectAsStateWithLifecycle()
+    DocumentsContent(
+        state = state,
+        onEvent = viewModel::onDocumentsEvent,
+        modifier = modifier,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun DocumentsContent(
+    state: DocumentsUiState,
+    onEvent: (DocumentsEvent) -> Unit,
+    modifier: Modifier = Modifier
+) {
     val context = LocalContext.current
-    val allCourses by viewModel.allCourses.collectAsStateWithLifecycle()
-    val enrolledSections by viewModel.enrolledSections.collectAsStateWithLifecycle()
+    val allCourses = state.allCourses
+    val enrolledSections = state.enrolledSections
     // Tabs and pickers only for courses that are on the applied weekly plan
     // (finalized enrollments), not the hidden portal catalog.
     val courses = remember(allCourses, enrolledSections) {
         val enrolledCourseIds = enrolledSections.map { it.course.id }.toSet()
         allCourses.filter { it.id in enrolledCourseIds }
     }
-    val allDocsRaw by viewModel.documentsWithCourse.collectAsStateWithLifecycle()
+    val allDocsRaw = state.documentsWithCourse
     val allDocs = remember(allDocsRaw, courses) {
         val allowedIds = courses.map { it.id }.toSet()
         allDocsRaw.filter { it.course.id in allowedIds }
     }
-    val filteredDocsRaw by viewModel.filteredDocuments.collectAsStateWithLifecycle()
+    val filteredDocsRaw = state.filteredDocuments
     val filteredDocs = remember(filteredDocsRaw, courses) {
         val allowedIds = courses.map { it.id }.toSet()
         filteredDocsRaw.filter { it.course.id in allowedIds }
     }
-    val selectedCourseId by viewModel.selectedDocCourseId.collectAsStateWithLifecycle()
-    val selectedCategory by viewModel.selectedDocCategory.collectAsStateWithLifecycle()
-    val searchQuery by viewModel.docSearchQuery.collectAsStateWithLifecycle()
-    val onlyBookmarked by viewModel.onlyBookmarkedDocs.collectAsStateWithLifecycle()
+    val selectedCourseId = state.selectedCourseId
+    val selectedCategory = state.selectedCategory
+    val searchQuery = state.searchQuery
+    val onlyBookmarked = state.onlyBookmarked
 
     LaunchedEffect(courses, selectedCourseId) {
         if (selectedCourseId != null && courses.none { it.id == selectedCourseId }) {
-            viewModel.onDocCourseFilterSelected(null)
+            onEvent(DocumentsEvent.SelectCourseFilter(null))
         }
     }
 
@@ -173,6 +176,7 @@ fun DocumentsScreen(
 
     Scaffold(
         modifier = modifier.testTag("documents_screen"),
+        containerColor = Color.Transparent,
         floatingActionButton = {
             if (courses.isNotEmpty()) {
                 ExtendedFloatingActionButton(
@@ -210,7 +214,7 @@ fun DocumentsScreen(
                     trailing = {
                         BookmarkFilterChip(
                             selected = onlyBookmarked,
-                            onClick = { viewModel.toggleOnlyBookmarkedDocs() }
+                            onClick = { onEvent(DocumentsEvent.ToggleOnlyBookmarked) }
                         )
                     }
                 )
@@ -220,7 +224,7 @@ fun DocumentsScreen(
                 // Search Field
                 OutlinedTextField(
                     value = searchQuery,
-                    onValueChange = { viewModel.onDocSearchQueryChange(it) },
+                    onValueChange = { onEvent(DocumentsEvent.SearchQueryChange(it)) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("doc_search_field"),
@@ -240,7 +244,7 @@ fun DocumentsScreen(
                     },
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { viewModel.onDocSearchQueryChange("") }) {
+                            IconButton(onClick = { onEvent(DocumentsEvent.SearchQueryChange("")) }) {
                                 Icon(Icons.Filled.Clear, contentDescription = "پاک کردن", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
@@ -276,7 +280,7 @@ fun DocumentsScreen(
                         item {
                             FilterChip(
                                 selected = selectedCourseId == null,
-                                onClick = { viewModel.onDocCourseFilterSelected(null) },
+                                onClick = { onEvent(DocumentsEvent.SelectCourseFilter(null)) },
                                 shape = TermChinDesign.ControlShape,
                                 colors = docFilterChipColors(),
                                 label = { Text("همه دروس (${allDocs.size})", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false) }
@@ -286,7 +290,7 @@ fun DocumentsScreen(
                             val docCountForCourse = allDocs.count { it.course.id == course.id }
                             FilterChip(
                                 selected = selectedCourseId == course.id,
-                                onClick = { viewModel.onDocCourseFilterSelected(course.id) },
+                                onClick = { onEvent(DocumentsEvent.SelectCourseFilter(course.id)) },
                                 shape = TermChinDesign.ControlShape,
                                 colors = docFilterChipColors(),
                                 label = {
@@ -310,7 +314,7 @@ fun DocumentsScreen(
                         item {
                             FilterChip(
                                 selected = selectedCategory == null,
-                                onClick = { viewModel.onDocCategoryFilterSelected(null) },
+                                onClick = { onEvent(DocumentsEvent.SelectCategoryFilter(null)) },
                                 shape = TermChinDesign.ControlShape,
                                 colors = docFilterChipColors(),
                                 label = { Text("همه دسته‌ها", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false) }
@@ -319,7 +323,7 @@ fun DocumentsScreen(
                         items(DocumentCategory.values().toList(), key = { it.name }) { cat ->
                             FilterChip(
                                 selected = selectedCategory == cat,
-                                onClick = { viewModel.onDocCategoryFilterSelected(cat) },
+                                onClick = { onEvent(DocumentsEvent.SelectCategoryFilter(cat)) },
                                 shape = TermChinDesign.ControlShape,
                                 colors = docFilterChipColors(),
                                 label = { Text(cat.titleFa, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false) }
@@ -332,7 +336,9 @@ fun DocumentsScreen(
             // Main Content Area
             if (courses.isEmpty()) {
                 // Empty state: No courses yet
-                NoCoursesEmptyState(onGoToCourses = { viewModel.navigateTo(AppDestination.COURSES) })
+                NoCoursesEmptyState(
+                    onGoToCourses = { onEvent(DocumentsEvent.Navigate(AppDestination.COURSES)) }
+                )
             } else if (allDocs.isEmpty()) {
                 // Empty state: No documents added yet
                 NoDocumentsEmptyState(onAddFirst = { showAddDialog = true })
@@ -370,11 +376,7 @@ fun DocumentsScreen(
                         )
                         Spacer(modifier = Modifier.height(16.dp))
                         OutlinedButton(
-                            onClick = {
-                                viewModel.onDocSearchQueryChange("")
-                                viewModel.onDocCourseFilterSelected(null)
-                                viewModel.onDocCategoryFilterSelected(null)
-                            }
+                            onClick = { onEvent(DocumentsEvent.ClearFilters) }
                         ) {
                             Text("پاکسازی فیلترها")
                         }
@@ -396,9 +398,11 @@ fun DocumentsScreen(
                         DocumentItemCard(
                             item = docWithCourse,
                             onToggleBookmark = {
-                                viewModel.toggleDocumentBookmark(
-                                    docWithCourse.document.id,
-                                    docWithCourse.document.isBookmarked
+                                onEvent(
+                                    DocumentsEvent.ToggleBookmark(
+                                        docWithCourse.document.id,
+                                        docWithCourse.document.isBookmarked,
+                                    )
                                 )
                             },
                             onEdit = { editingDoc = docWithCourse.document },
@@ -426,15 +430,17 @@ fun DocumentsScreen(
             initialCourseId = selectedCourseId ?: courses.firstOrNull()?.id,
             onDismiss = { showAddDialog = false },
             onConfirm = { courseId, title, cat, notes, uri, fileName, size, isBookmarked ->
-                viewModel.addDocument(
-                    courseId = courseId,
-                    title = title,
-                    category = cat,
-                    notes = notes,
-                    fileUri = uri,
-                    fileName = fileName,
-                    fileSizeBytes = size,
-                    isBookmarked = isBookmarked
+                onEvent(
+                    DocumentsEvent.AddDocument(
+                        courseId = courseId,
+                        title = title,
+                        category = cat,
+                        notes = notes,
+                        fileUri = uri,
+                        fileName = fileName,
+                        fileSizeBytes = size,
+                        isBookmarked = isBookmarked,
+                    )
                 )
                 showAddDialog = false
             }
@@ -449,16 +455,18 @@ fun DocumentsScreen(
             initialCourseId = doc.courseId,
             onDismiss = { editingDoc = null },
             onConfirm = { courseId, title, cat, notes, uri, fileName, size, isBookmarked ->
-                viewModel.updateDocument(
-                    doc.copy(
-                        courseId = courseId,
-                        title = title,
-                        category = cat,
-                        contentNotes = notes,
-                        fileUri = uri,
-                        fileName = fileName,
-                        fileSizeBytes = size,
-                        isBookmarked = isBookmarked
+                onEvent(
+                    DocumentsEvent.UpdateDocument(
+                        doc.copy(
+                            courseId = courseId,
+                            title = title,
+                            category = cat,
+                            contentNotes = notes,
+                            fileUri = uri,
+                            fileName = fileName,
+                            fileSizeBytes = size,
+                            isBookmarked = isBookmarked,
+                        )
                     )
                 )
                 editingDoc = null
@@ -475,7 +483,7 @@ fun DocumentsScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        viewModel.deleteDocument(doc.id)
+                        onEvent(DocumentsEvent.DeleteDocument(doc.id))
                         docToDelete = null
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
@@ -513,7 +521,7 @@ private fun DocumentItemCard(
     // Same card language as the Courses screen (Surface + hairline border +
     // shared card shape). No shadow: elevation is reserved for things that
     // float (FAB), not for list rows.
-    Surface(
+    AuroraSurface(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("doc_card_${doc.id}"),
@@ -644,7 +652,7 @@ private fun DocumentItemCard(
             // Notes / Text Content if available
             if (doc.contentNotes.isNotBlank()) {
                 Spacer(modifier = Modifier.height(10.dp))
-                Surface(
+                AuroraSurface(
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
                     shape = TermChinDesign.ControlShape,
                     modifier = Modifier
@@ -768,7 +776,7 @@ private fun BookmarkFilterChip(
     selected: Boolean,
     onClick: () -> Unit
 ) {
-    Surface(
+    AuroraSurface(
         onClick = onClick,
         shape = TermChinDesign.ControlShape,
         color = if (selected) {
@@ -890,12 +898,12 @@ private fun AddEditDocumentDialog(
     }
 
     Dialog(onDismissRequest = onDismiss) {
-        Card(
+        AuroraSurface(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(16.dp),
             shape = TermChinDesign.CardShape,
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            color = MaterialTheme.colorScheme.surface,
         ) {
             Column(
                 modifier = Modifier
@@ -1003,7 +1011,7 @@ private fun AddEditDocumentDialog(
 
                 // Attached File Section
                 if (!attachedUri.isNullOrBlank()) {
-                    Surface(
+                    AuroraSurface(
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
                         shape = TermChinDesign.ControlShape,
                         modifier = Modifier.fillMaxWidth()
@@ -1184,7 +1192,7 @@ private fun NoDocumentsEmptyState(onAddFirst: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Surface(
+            AuroraSurface(
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
                 shape = CircleShape,
                 modifier = Modifier.size(80.dp)

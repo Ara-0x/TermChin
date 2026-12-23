@@ -34,7 +34,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -57,6 +56,7 @@ import ir.courseplanner.app.data.model.ClassSession
 import ir.courseplanner.app.data.model.SectionWithDetails
 import ir.courseplanner.app.ui.theme.TermChinDesign
 import ir.courseplanner.app.util.JalaliDate
+import ir.courseplanner.app.ui.theme.AuroraSurface
 
 /**
  * Bottom sheet for one class occurrence.
@@ -127,7 +127,7 @@ fun AttendanceSheet(
                 }
             }
 
-            Surface(
+            AuroraSurface(
                 shape = TermChinDesign.RowShape,
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -259,7 +259,7 @@ private fun InfoLine(
 
 @Composable
 private fun HistoryRow(record: AttendanceRecord, onDelete: () -> Unit) {
-    Surface(
+    AuroraSurface(
         shape = TermChinDesign.RowShape,
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.22f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))

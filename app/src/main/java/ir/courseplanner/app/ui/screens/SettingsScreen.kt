@@ -14,7 +14,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -51,9 +50,7 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.SwitchAccount
 import androidx.compose.material.icons.filled.TableView
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ViewWeek
@@ -62,7 +59,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -72,8 +68,6 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -120,7 +114,6 @@ import ir.courseplanner.app.data.importer.ImportItem
 import ir.courseplanner.app.data.importer.ImportSectionItem
 import ir.courseplanner.app.data.importer.PortalFileReader
 import ir.courseplanner.app.data.model.ClassSession
-import ir.courseplanner.app.data.model.CourseWithSections
 import ir.courseplanner.app.data.preferences.AppColorTheme
 import ir.courseplanner.app.data.preferences.REMINDER_LEAD_OPTIONS_MINUTES
 import ir.courseplanner.app.data.preferences.ThemeMode
@@ -131,9 +124,12 @@ import ir.courseplanner.app.notifications.ReminderNotifications
 import ir.courseplanner.app.ui.CoursePlannerViewModel
 import ir.courseplanner.app.ui.components.AdvancedDeleteDialog
 import ir.courseplanner.app.ui.components.PageHeader
+import ir.courseplanner.app.ui.presentation.settings.SettingsEvent
+import ir.courseplanner.app.ui.presentation.settings.SettingsUiState
+import ir.courseplanner.app.ui.theme.AuroraSurface
+import ir.courseplanner.app.ui.theme.TermChinDesign
 import ir.courseplanner.app.ui.theme.isDarkTheme
 import ir.courseplanner.app.ui.theme.paletteOf
-import ir.courseplanner.app.ui.theme.TermChinDesign
 import ir.courseplanner.app.util.JalaliDate
 import ir.courseplanner.app.util.JalaliYmd
 import ir.courseplanner.app.util.TimetableExporter
@@ -277,7 +273,7 @@ private fun SettingsSoftButton(
 /** A compact index of the six categories: tap a tile to scroll straight there. */
 @Composable
 private fun SettingsQuickNav(onJump: (Int) -> Unit) {
-    Surface(
+    AuroraSurface(
         modifier = Modifier.fillMaxWidth(),
         shape = TermChinDesign.CardShape,
         color = MaterialTheme.colorScheme.surface,
@@ -363,7 +359,6 @@ private fun String.normalizeDigitsForNumber(): String = map { char ->
     }
 }.joinToString("")
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     viewModel: CoursePlannerViewModel,
@@ -372,16 +367,33 @@ fun SettingsScreen(
     // always passes the real day, only the capture harness pins it.
     todayEpochDay: Long = JalaliDate.todayEpochDay()
 ) {
+    val state by viewModel.settingsUiState.collectAsStateWithLifecycle()
+    SettingsContent(
+        state = state,
+        onEvent = viewModel::onSettingsEvent,
+        modifier = modifier,
+        todayEpochDay = todayEpochDay,
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun SettingsContent(
+    state: SettingsUiState,
+    onEvent: (SettingsEvent) -> Unit,
+    modifier: Modifier = Modifier,
+    todayEpochDay: Long = JalaliDate.todayEpochDay()
+) {
     val context = LocalContext.current
-    val allCoursesWithSections by viewModel.coursesWithSections.collectAsStateWithLifecycle()
-    val enrolledSections by viewModel.enrolledSections.collectAsStateWithLifecycle()
-    val preferences by viewModel.userPreferences.collectAsStateWithLifecycle()
-    val dataCounts by viewModel.dataCounts.collectAsStateWithLifecycle()
-    val userMessage by viewModel.userMessage.collectAsStateWithLifecycle()
-    val isErrorMessage by viewModel.isErrorMessage.collectAsStateWithLifecycle()
-    val pendingBackupRestore by viewModel.pendingBackupRestore.collectAsStateWithLifecycle()
+    val allCoursesWithSections = state.coursesWithSections
+    val enrolledSections = state.enrolledSections
+    val preferences = state.preferences
+    val dataCounts = state.dataCounts
+    val userMessage = state.userMessage
+    val isErrorMessage = state.isErrorMessage
+    val pendingBackupRestore = state.pendingBackupRestore
     // ترجیحات انتخاب واحد: منبع state واحد مشترک با صفحه برنامه‌ساز.
-    val optimizationPref by viewModel.optimizationPreference.collectAsStateWithLifecycle()
+    val optimizationPref = state.optimizationPreference
 
     var showDeleteAllDialog by remember { mutableStateOf(false) }
     var showImportJsonDialog by remember { mutableStateOf(false) }
@@ -411,16 +423,22 @@ fun SettingsScreen(
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     portalFileName = displayName
-                    viewModel.reportImportFileReadFailed(e.toString(), displayName)
+                    onEvent(SettingsEvent.ReportImportFileReadFailed(e.toString(), displayName))
                 }
                 return@launch
             }
             withContext(Dispatchers.Main) {
                 portalFileName = displayName
                 if (bytes.isEmpty()) {
-                    viewModel.reportImportFileEmpty(displayName)
+                    onEvent(SettingsEvent.ReportImportFileEmpty(displayName))
                 } else {
-                    viewModel.importPortalBytes(bytes, displayName, clearExisting = false)
+                    onEvent(
+                        SettingsEvent.ImportPortalBytes(
+                            bytes = bytes,
+                            displayName = displayName,
+                            clearExisting = false,
+                        )
+                    )
                 }
             }
         }
@@ -435,12 +453,19 @@ fun SettingsScreen(
             val content = try {
                 readImportText(context, uri)
             } catch (e: Exception) {
-                withContext(Dispatchers.Main) { viewModel.reportImportFileReadFailed(e.toString(), displayName) }
+                withContext(Dispatchers.Main) {
+                    onEvent(SettingsEvent.ReportImportFileReadFailed(e.toString(), displayName))
+                }
                 return@launch
             }
             withContext(Dispatchers.Main) {
-                if (content.isBlank()) viewModel.reportImportFileEmpty(displayName)
-                else viewModel.importData(content, isJson = true, clearExisting = false)
+                if (content.isBlank()) {
+                    onEvent(SettingsEvent.ReportImportFileEmpty(displayName))
+                } else {
+                    onEvent(
+                        SettingsEvent.ImportData(content, isJson = true, clearExisting = false)
+                    )
+                }
             }
         }
     }
@@ -454,12 +479,19 @@ fun SettingsScreen(
             val content = try {
                 readImportText(context, uri)
             } catch (e: Exception) {
-                withContext(Dispatchers.Main) { viewModel.reportImportFileReadFailed(e.toString(), displayName) }
+                withContext(Dispatchers.Main) {
+                    onEvent(SettingsEvent.ReportImportFileReadFailed(e.toString(), displayName))
+                }
                 return@launch
             }
             withContext(Dispatchers.Main) {
-                if (content.isBlank()) viewModel.reportImportFileEmpty(displayName)
-                else viewModel.importData(content, isJson = false, clearExisting = false)
+                if (content.isBlank()) {
+                    onEvent(SettingsEvent.ReportImportFileEmpty(displayName))
+                } else {
+                    onEvent(
+                        SettingsEvent.ImportData(content, isJson = false, clearExisting = false)
+                    )
+                }
             }
         }
     }
@@ -469,7 +501,7 @@ fun SettingsScreen(
     val zipBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/zip")
     ) { uri ->
-        if (uri != null) viewModel.exportBackupZip(uri)
+        if (uri != null) onEvent(SettingsEvent.ExportBackupZip(uri))
     }
 
     // Restore picker: accept any file so .zip files served with a generic MIME
@@ -477,7 +509,7 @@ fun SettingsScreen(
     val zipRestorePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri ->
-        if (uri != null) viewModel.prepareBackupRestore(uri)
+        if (uri != null) onEvent(SettingsEvent.PrepareBackupRestore(uri))
     }
 
     // Runtime POST_NOTIFICATIONS (Android 13+): asked only when the student
@@ -485,7 +517,7 @@ fun SettingsScreen(
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) viewModel.setNotificationsEnabled(true)
+        if (granted) onEvent(SettingsEvent.SetNotificationsEnabled(true))
     }
 
     val scrollState = rememberScrollState()
@@ -537,7 +569,7 @@ fun SettingsScreen(
                         color = if (isErrorMessage) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.weight(1f)
                     )
-                    TextButton(onClick = { viewModel.dismissUserMessage() }) {
+                    TextButton(onClick = { onEvent(SettingsEvent.DismissUserMessage) }) {
                         Text("بستن", fontSize = 11.sp)
                     }
                 }
@@ -547,7 +579,7 @@ fun SettingsScreen(
         SettingsQuickNav(onJump = jumpToSection)
 
         // ظاهر و شخصی‌سازی
-        Surface(
+        AuroraSurface(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("settings_section_appearance")
@@ -586,7 +618,7 @@ fun SettingsScreen(
                         }
                         FilterChip(
                             selected = isSelected,
-                            onClick = { viewModel.setThemeMode(mode) },
+                            onClick = { onEvent(SettingsEvent.SetThemeMode(mode)) },
                             label = {
                                 Text(
                                     mode.titleFa,
@@ -628,14 +660,14 @@ fun SettingsScreen(
                         PaletteCard(
                             theme = paletteThemes[index],
                             selected = preferences.theme == paletteThemes[index],
-                            onClick = { viewModel.setColorTheme(paletteThemes[index]) },
+                            onClick = { onEvent(SettingsEvent.SetColorTheme(paletteThemes[index])) },
                             modifier = Modifier.weight(1f)
                         )
                         if (second != null) {
                             PaletteCard(
                                 theme = second,
                                 selected = preferences.theme == second,
-                                onClick = { viewModel.setColorTheme(second) },
+                                onClick = { onEvent(SettingsEvent.SetColorTheme(second)) },
                                 modifier = Modifier.weight(1f)
                             )
                         } else {
@@ -648,7 +680,7 @@ fun SettingsScreen(
 
 
         // برنامه هفتگی
-        Surface(
+        AuroraSurface(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("settings_section_timetable")
@@ -698,7 +730,7 @@ fun SettingsScreen(
 
                     Switch(
                         checked = preferences.showThursday,
-                        onCheckedChange = { viewModel.setShowThursday(it) },
+                        onCheckedChange = { onEvent(SettingsEvent.SetShowThursday(it)) },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = MaterialTheme.colorScheme.primary,
                             checkedTrackColor = MaterialTheme.colorScheme.primaryContainer
@@ -723,7 +755,7 @@ fun SettingsScreen(
                             val isSelected = preferences.timetableDensity == density
                             FilterChip(
                                 selected = isSelected,
-                                onClick = { viewModel.setTimetableDensity(density) },
+                                onClick = { onEvent(SettingsEvent.SetTimetableDensity(density)) },
                                 label = {
                                     Text(
                                         density.titleFa,
@@ -793,9 +825,9 @@ fun SettingsScreen(
 
         // ترجیحات انتخاب واحد: همان منبع state مشترک با صفحه برنامه‌ساز.
         // هیچ ذخیره‌سازی یا منطق تازه‌ای اضافه نشده؛ فقط ورودی دیگری به
-        // [viewModel.optimizationPreference] است تا انتخاب کاربر در تمام
+        // [state.optimizationPreference] است تا انتخاب کاربر در تمام
         // صفحات هماهنگ بماند.
-        Surface(
+        AuroraSurface(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("settings_section_selection")
@@ -829,7 +861,7 @@ fun SettingsScreen(
                         val isSelected = optimizationPref == pref
                         FilterChip(
                             selected = isSelected,
-                            onClick = { viewModel.setOptimizationPreference(pref) },
+                            onClick = { onEvent(SettingsEvent.SetOptimizationPreference(pref)) },
                             label = {
                                 Text(
                                     pref.titleFa,
@@ -854,7 +886,7 @@ fun SettingsScreen(
         }
 
         // اطلاعات دانشجو و ترم
-        Surface(
+        AuroraSurface(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("settings_section_profile")
@@ -901,7 +933,7 @@ fun SettingsScreen(
                 }
 
                 // Profile Summary Card
-                Surface(
+                AuroraSurface(
                     shape = TermChinDesign.RowShape,
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
                     modifier = Modifier.fillMaxWidth()
@@ -969,7 +1001,7 @@ fun SettingsScreen(
                             ) {
                                 OutlinedButton(
                                     onClick = {
-                                        viewModel.setAbsenceLimit(preferences.absenceLimit - 1)
+                                        onEvent(SettingsEvent.SetAbsenceLimit(preferences.absenceLimit - 1))
                                     },
                                     enabled = preferences.absenceLimit > 0,
                                     shape = CircleShape,
@@ -991,7 +1023,7 @@ fun SettingsScreen(
                                 )
                                 OutlinedButton(
                                     onClick = {
-                                        viewModel.setAbsenceLimit(preferences.absenceLimit + 1)
+                                        onEvent(SettingsEvent.SetAbsenceLimit(preferences.absenceLimit + 1))
                                     },
                                     enabled = preferences.absenceLimit < 20,
                                     shape = CircleShape,
@@ -1044,7 +1076,7 @@ fun SettingsScreen(
 
 
         // یادآوری‌ها و ویجت‌ها: یادآوری کلاس و امتحان + راهنمای ویجت صفحه اصلی
-        Surface(
+        AuroraSurface(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("settings_section_notifications"),
@@ -1092,7 +1124,7 @@ fun SettingsScreen(
                         checked = preferences.notificationsEnabled,
                         onCheckedChange = { enabled ->
                             if (!enabled) {
-                                viewModel.setNotificationsEnabled(false)
+                                onEvent(SettingsEvent.SetNotificationsEnabled(false))
                             } else {
                                 val needsRuntimePermission =
                                     Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -1105,7 +1137,7 @@ fun SettingsScreen(
                                         Manifest.permission.POST_NOTIFICATIONS
                                     )
                                 } else {
-                                    viewModel.setNotificationsEnabled(true)
+                                    onEvent(SettingsEvent.SetNotificationsEnabled(true))
                                 }
                             }
                         },
@@ -1137,7 +1169,7 @@ fun SettingsScreen(
                         val selected = preferences.reminderLeadMinutes == minutes
                         FilterChip(
                             selected = selected,
-                            onClick = { viewModel.setReminderLeadMinutes(minutes) },
+                            onClick = { onEvent(SettingsEvent.SetReminderLeadMinutes(minutes)) },
                             label = {
                                 Text(
                                     text = "${JalaliDate.toFaDigits(minutes)} دقیقه",
@@ -1171,7 +1203,7 @@ fun SettingsScreen(
             subtitle = "ورود، خروجی، اشتراک‌گذاری و پاک‌سازی اطلاعات آفلاین",
             modifier = Modifier.testTag("settings_group_data")
         )
-        Surface(
+        AuroraSurface(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("settings_section_import")
@@ -1267,7 +1299,7 @@ fun SettingsScreen(
                 // Portal HTML file import (Pooya / Golestan / Sama …)
                 // The saved "presented courses" page becomes a hidden catalog;
                 // courses are added to "my courses" later by entering their code.
-                Surface(
+                AuroraSurface(
                     shape = TermChinDesign.ControlShape,
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
                     modifier = Modifier.fillMaxWidth()
@@ -1323,7 +1355,7 @@ fun SettingsScreen(
         }
 
         // مدیریت داده‌ها — خروجی و پشتیبان
-        Surface(
+        AuroraSurface(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("settings_section_export"),
@@ -1448,7 +1480,7 @@ fun SettingsScreen(
         }
 
         // مدیریت داده‌ها — پاک‌سازی داده‌ها
-        Surface(
+        AuroraSurface(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("settings_section_cleanup"),
@@ -1473,7 +1505,7 @@ fun SettingsScreen(
 
                 // Clear Schedule Only
                 SettingsSoftButton(
-                    onClick = { viewModel.clearScheduleOnly() },
+                    onClick = { onEvent(SettingsEvent.ClearScheduleOnly) },
                     modifier = Modifier.fillMaxWidth(),
                     height = 42.dp
                 ) {
@@ -1512,7 +1544,7 @@ fun SettingsScreen(
         Spacer(modifier = Modifier.height(8.dp))
 
         // درباره و اطلاعات برنامه: نسخه واقعی بیلد و راهنمای کوتاه استفاده.
-        Surface(
+        AuroraSurface(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("settings_section_about")
@@ -1536,7 +1568,7 @@ fun SettingsScreen(
                 )
                 // App version footer: proves which exact build is installed.
                 // If latest changes are missing, compare GIT_SHA with GitHub commit.
-                Surface(
+                AuroraSurface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = TermChinDesign.RowShape,
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
@@ -1577,7 +1609,7 @@ fun SettingsScreen(
             hasProfile = preferences.studentName.isNotBlank() || preferences.major.isNotBlank(),
             onDismiss = { showDeleteAllDialog = false },
             onConfirm = { selection ->
-                viewModel.deleteSelectedData(selection)
+                onEvent(SettingsEvent.DeleteSelectedData(selection))
                 showDeleteAllDialog = false
             }
         )
@@ -1609,7 +1641,7 @@ fun SettingsScreen(
 ]""",
             onDismiss = { showImportJsonDialog = false },
             onImport = { content, clearExisting ->
-                viewModel.importData(content, isJson = true, clearExisting = clearExisting)
+                onEvent(SettingsEvent.ImportData(content, isJson = true, clearExisting = clearExisting))
                 showImportJsonDialog = false
             }
         )
@@ -1623,7 +1655,7 @@ fun SettingsScreen(
 MATH101,ریاضی ۱,علوم پایه,3,01,دکتر حسنی,40,1403/10/20,08:30,11:30,شنبه,08:00,10:00,کلاس ۱""",
             onDismiss = { showImportCsvDialog = false },
             onImport = { content, clearExisting ->
-                viewModel.importData(content, isJson = false, clearExisting = clearExisting)
+                onEvent(SettingsEvent.ImportData(content, isJson = false, clearExisting = clearExisting))
                 showImportCsvDialog = false
             }
         )
@@ -1695,8 +1727,8 @@ MATH101,ریاضی ۱,علوم پایه,3,01,دکتر حسنی,40,1403/10/20,08:
     pendingBackupRestore?.let { archive ->
         BackupRestoreConfirmDialog(
             archive = archive,
-            onDismiss = { viewModel.cancelBackupRestore() },
-            onConfirm = { viewModel.confirmBackupRestore() }
+            onDismiss = { onEvent(SettingsEvent.CancelBackupRestore) },
+            onConfirm = { onEvent(SettingsEvent.ConfirmBackupRestore) }
         )
     }
 
@@ -1710,8 +1742,8 @@ MATH101,ریاضی ۱,علوم پایه,3,01,دکتر حسنی,40,1403/10/20,08:
             initialCreditTarget = preferences.creditTarget,
             onDismiss = { showEditProfileDialog = false },
             onSave = { name, major, semester, target ->
-                viewModel.setStudentProfile(name, major, semester)
-                viewModel.setCreditTarget(target)
+                onEvent(SettingsEvent.SetStudentProfile(name, major, semester))
+                onEvent(SettingsEvent.SetCreditTarget(target))
                 showEditProfileDialog = false
             }
         )
@@ -1726,10 +1758,12 @@ MATH101,ریاضی ۱,علوم پایه,3,01,دکتر حسنی,40,1403/10/20,08:
             initialFirstWeekIsOdd = preferences.firstWeekIsOdd,
             onDismiss = { showSemesterStartDialog = false },
             onSave = { semesterStart, firstWeekIsOdd ->
-                viewModel.setSemesterStartEpochDay(
-                    semesterStart?.let { JalaliDate.toEpochDay(it.year, it.month, it.day) }
+                onEvent(
+                    SettingsEvent.SetSemesterStartEpochDay(
+                        semesterStart?.let { JalaliDate.toEpochDay(it.year, it.month, it.day) }
+                    )
                 )
-                viewModel.setFirstWeekIsOdd(firstWeekIsOdd)
+                onEvent(SettingsEvent.SetFirstWeekIsOdd(firstWeekIsOdd))
                 showSemesterStartDialog = false
             }
         )
@@ -1862,7 +1896,7 @@ internal fun BackupRestoreConfirmDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Surface(
+                AuroraSurface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = TermChinDesign.RowShape,
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
@@ -2239,7 +2273,7 @@ private fun PaletteCard(
     // The selected card previews the palette in the *current* mode: a light
     // pastel container would read as a grey block in dark mode.
     val activeScheme = if (isDarkTheme()) palette.dark else palette.light
-    Surface(
+    AuroraSurface(
         modifier = modifier
             .clip(TermChinDesign.CardShape)
             .selectable(
@@ -2313,7 +2347,7 @@ private fun PaletteCard(
 /** Tiny strip: a mode's surface carrying its primary/secondary/tertiary dots. */
 @Composable
 private fun PaletteModePreview(scheme: ColorScheme) {
-    Surface(
+    AuroraSurface(
         modifier = Modifier.fillMaxWidth(),
         shape = TermChinDesign.MicroShape,
         color = scheme.surface,

@@ -11,7 +11,6 @@ import ir.courseplanner.app.data.backup.BackupCodec
 import ir.courseplanner.app.data.backup.BackupCounts
 import ir.courseplanner.app.data.backup.BackupReadResult
 import ir.courseplanner.app.data.importer.CourseImporter
-import ir.courseplanner.app.data.importer.ImportItem
 import ir.courseplanner.app.data.importer.ImportResult
 import ir.courseplanner.app.data.importer.MhtHtmlExtractor
 import ir.courseplanner.app.data.importer.PooyaHtmlParser
@@ -51,6 +50,28 @@ import ir.courseplanner.app.engine.ScheduleMetrics
 import ir.courseplanner.app.engine.ScoredSchedule
 import ir.courseplanner.app.engine.normalizeInstructorName
 import ir.courseplanner.app.notifications.ReminderScheduler
+import ir.courseplanner.app.ui.presentation.addcourse.AddCourseEvent
+import ir.courseplanner.app.ui.presentation.addcourse.AddCourseUiState
+import ir.courseplanner.app.ui.presentation.app.AppEvent
+import ir.courseplanner.app.ui.presentation.app.AppUiState
+import ir.courseplanner.app.ui.presentation.attendance.AttendanceEvent
+import ir.courseplanner.app.ui.presentation.attendance.AttendanceUiState
+import ir.courseplanner.app.ui.presentation.courses.CoursesEvent
+import ir.courseplanner.app.ui.presentation.courses.CoursesUiState
+import ir.courseplanner.app.ui.presentation.documents.DocumentsEvent
+import ir.courseplanner.app.ui.presentation.documents.DocumentsUiState
+import ir.courseplanner.app.ui.presentation.endterm.EndTermEvent
+import ir.courseplanner.app.ui.presentation.endterm.EndTermScreenUiState
+import ir.courseplanner.app.ui.presentation.home.HomeEvent
+import ir.courseplanner.app.ui.presentation.home.HomeUiState
+import ir.courseplanner.app.ui.presentation.passedcourses.PassedCoursesEvent
+import ir.courseplanner.app.ui.presentation.passedcourses.PassedCoursesUiState
+import ir.courseplanner.app.ui.presentation.records.AcademicRecordsEvent
+import ir.courseplanner.app.ui.presentation.records.AcademicRecordsUiState
+import ir.courseplanner.app.ui.presentation.schedule.ScheduleEvent
+import ir.courseplanner.app.ui.presentation.schedule.ScheduleUiState
+import ir.courseplanner.app.ui.presentation.settings.SettingsEvent
+import ir.courseplanner.app.ui.presentation.settings.SettingsUiState
 import ir.courseplanner.app.update.ApkDownloader
 import ir.courseplanner.app.update.ApkInspector
 import ir.courseplanner.app.update.ApkVerifier
@@ -2435,6 +2456,723 @@ class CoursePlannerViewModel @Inject constructor(
 
     fun dismissUserMessage() {
         _userMessage.value = null
+    }
+
+    // ---------------------------------------------------------------------
+    // UDF / MVI presentation layer
+    // ---------------------------------------------------------------------
+
+    private data class HomeCoreSlice(
+        val preferences: UserPreferences,
+        val enrolledSections: List<SectionWithDetails>,
+        val conflicts: List<Conflict>,
+        val examWarnings: List<Conflict>,
+        val metrics: ScheduleMetrics,
+    )
+
+    private data class HomeActivitySlice(
+        val documents: List<DocumentWithCourse>,
+        val tick: Long,
+        val attendanceRecords: List<AttendanceRecord>,
+        val attendanceByCourse: Map<Long, AttendanceStats>,
+    )
+
+    private data class HomeRecordSlice(
+        val passedCourses: List<PassedCourse>,
+        val currentTermCourseCount: Int,
+    )
+
+    private val homeCoreFlow = combine(
+        userPreferences,
+        enrolledSections,
+        enrolledConflicts,
+        enrolledExamWarnings,
+        enrolledMetrics,
+    ) { preferences, sections, conflicts, warnings, metrics ->
+        HomeCoreSlice(preferences, sections, conflicts, warnings, metrics)
+    }
+
+    private val homeActivityFlow = combine(
+        documentsWithCourse,
+        dashboardTick,
+        attendanceRecords,
+        attendanceByCourse,
+    ) { documents, tick, records, byCourse ->
+        HomeActivitySlice(documents, tick, records, byCourse)
+    }
+
+    private val homeRecordFlow = combine(
+        passedCourses,
+        currentTermCourseCount,
+    ) { passed, count -> HomeRecordSlice(passed, count) }
+
+    /**
+     * Immutable snapshot consumed by the Home screen. The UI never collects
+     * domain flows or mutates them directly; it renders this state and sends
+     * [HomeEvent]s back through [onHomeEvent].
+     */
+    val homeUiState: StateFlow<HomeUiState> = combine(
+        homeCoreFlow,
+        homeActivityFlow,
+        homeRecordFlow,
+    ) { core, activity, records ->
+        HomeUiState(
+            preferences = core.preferences,
+            enrolledSections = core.enrolledSections,
+            conflicts = core.conflicts,
+            examWarnings = core.examWarnings,
+            metrics = core.metrics,
+            documentsWithCourse = activity.documents,
+            tick = activity.tick,
+            attendanceRecords = activity.attendanceRecords,
+            attendanceByCourse = activity.attendanceByCourse,
+            passedCourses = records.passedCourses,
+            currentTermCourseCount = records.currentTermCourseCount,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), HomeUiState())
+
+    /** The single event entry point for the Home feature. */
+    fun onHomeEvent(event: HomeEvent) {
+        when (event) {
+            is HomeEvent.Navigate -> navigateTo(event.destination)
+            HomeEvent.OpenAttendance -> openAttendance()
+            HomeEvent.OpenAcademicRecords -> openAcademicRecords()
+            HomeEvent.OpenPassedCourses -> openPassedCourses()
+            HomeEvent.RequestStartNewTerm -> requestStartNewTerm()
+            HomeEvent.OpenEndTerm -> openEndTerm()
+            is HomeEvent.MarkAttendance -> markAttendance(
+                sectionId = event.sectionId,
+                dateEpochDay = event.dateEpochDay,
+                startTime = event.startTime,
+                endTime = event.endTime,
+                status = event.status,
+                note = event.note,
+            )
+            is HomeEvent.ClearAttendance -> clearAttendance(
+                sectionId = event.sectionId,
+                dateEpochDay = event.dateEpochDay,
+                startTime = event.startTime,
+            )
+            is HomeEvent.DeleteAttendance -> deleteAttendance(event.id)
+        }
+    }
+
+    private data class AppShellSlice(
+        val destination: AppDestination,
+        val availableUpdate: AvailableUpdate?,
+        val showStartNewTermDialog: Boolean,
+    )
+
+    private data class AppMessageSlice(
+        val userMessage: String?,
+        val isErrorMessage: Boolean,
+        val updateDownload: UpdateDownloadState,
+    )
+
+    private val appShellFlow = combine(
+        currentDestination,
+        availableUpdate,
+        showStartNewTermDialog,
+    ) { destination, update, showDialog ->
+        AppShellSlice(destination, update, showDialog)
+    }
+
+    private val appMessageFlow = combine(
+        userMessage,
+        isErrorMessage,
+        updateDownload,
+    ) { message, isError, download -> AppMessageSlice(message, isError, download) }
+
+    /** Immutable snapshot for the root shell (navigation, dialogs, snackbars). */
+    val appUiState: StateFlow<AppUiState> = combine(
+        appShellFlow,
+        appMessageFlow,
+    ) { shell, messages ->
+        AppUiState(
+            destination = shell.destination,
+            availableUpdate = shell.availableUpdate,
+            showStartNewTermDialog = shell.showStartNewTermDialog,
+            userMessage = messages.userMessage,
+            isErrorMessage = messages.isErrorMessage,
+            updateDownload = messages.updateDownload,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppUiState())
+
+    /** The single event entry point for the root shell. */
+    fun onAppEvent(event: AppEvent) {
+        when (event) {
+            is AppEvent.Navigate -> navigateTo(event.destination)
+            AppEvent.DismissUserMessage -> dismissUserMessage()
+            AppEvent.DismissStartNewTerm -> dismissStartNewTerm()
+            is AppEvent.StartNewTerm -> startNewTerm(event.name, event.startEpochDay)
+            AppEvent.CheckForUpdateOnce -> checkForUpdateOnce()
+            AppEvent.RefreshScheduleSurfaces -> refreshScheduleSurfaces()
+            AppEvent.StartUpdateDownload -> startUpdateDownload()
+            AppEvent.CancelUpdateDownload -> cancelUpdateDownload()
+            AppEvent.DismissUpdatePrompt -> dismissUpdatePrompt()
+            AppEvent.OnUpdateInstallerLaunched -> onUpdateInstallerLaunched()
+            is AppEvent.ShowMessage -> showUserFacingMessage(event.message, event.isError)
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Feature contracts (UDF/MVI): state in, events out
+    // ---------------------------------------------------------------------
+
+    val academicRecordsUiState: StateFlow<AcademicRecordsUiState> = combine(
+        academicTerms,
+        academicRecordsSummary,
+    ) { terms, summary ->
+        AcademicRecordsUiState(terms = terms, summary = summary)
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        AcademicRecordsUiState(),
+    )
+
+    fun onAcademicRecordsEvent(event: AcademicRecordsEvent) {
+        when (event) {
+            is AcademicRecordsEvent.Navigate -> navigateTo(event.destination)
+        }
+    }
+
+    val passedCoursesUiState: StateFlow<PassedCoursesUiState> = combine(
+        passedCourses,
+        passedCourseCredits,
+    ) { courses, credits ->
+        PassedCoursesUiState(passedCourses = courses, totalCredits = credits)
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        PassedCoursesUiState(),
+    )
+
+    fun onPassedCoursesEvent(event: PassedCoursesEvent) {
+        when (event) {
+            is PassedCoursesEvent.Navigate -> navigateTo(event.destination)
+            is PassedCoursesEvent.AddPassedCourse -> addPassedCourse(
+                code = event.code,
+                name = event.name,
+                credits = event.credits,
+                grade = event.grade,
+                termLabel = event.termLabel,
+                note = event.note,
+            )
+            is PassedCoursesEvent.UpdatePassedCourse -> updatePassedCourse(
+                id = event.id,
+                code = event.code,
+                name = event.name,
+                credits = event.credits,
+                grade = event.grade,
+                termLabel = event.termLabel,
+                note = event.note,
+            )
+            is PassedCoursesEvent.DeletePassedCourse -> deletePassedCourse(event.id, event.name)
+        }
+    }
+
+    val attendanceUiState: StateFlow<AttendanceUiState> = combine(
+        enrolledSections,
+        attendanceRecords,
+        userPreferences,
+    ) { sections, records, preferences ->
+        AttendanceUiState(
+            enrolledSections = sections,
+            attendanceRecords = records,
+            preferences = preferences,
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        AttendanceUiState(),
+    )
+
+    fun onAttendanceEvent(event: AttendanceEvent) {
+        when (event) {
+            is AttendanceEvent.Navigate -> navigateTo(event.destination)
+            is AttendanceEvent.MarkAttendance -> markAttendance(
+                sectionId = event.sectionId,
+                dateEpochDay = event.dateEpochDay,
+                startTime = event.startTime,
+                endTime = event.endTime,
+                status = event.status,
+                note = event.note,
+            )
+            is AttendanceEvent.ClearAttendance -> clearAttendance(
+                sectionId = event.sectionId,
+                dateEpochDay = event.dateEpochDay,
+                startTime = event.startTime,
+            )
+            is AttendanceEvent.DeleteAttendance -> deleteAttendance(event.id)
+        }
+    }
+
+    val endTermScreenUiState: StateFlow<EndTermScreenUiState> = combine(
+        endTermState,
+        userPreferences,
+    ) { endTerm, preferences ->
+        EndTermScreenUiState(endTerm = endTerm, preferences = preferences)
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        EndTermScreenUiState(),
+    )
+
+    fun onEndTermEvent(event: EndTermEvent) {
+        when (event) {
+            is EndTermEvent.Navigate -> navigateTo(event.destination)
+            EndTermEvent.Edit -> editEndTerm()
+            EndTermEvent.Review -> reviewEndTerm()
+            is EndTermEvent.SetStatus -> setEndTermStatus(event.courseId, event.status)
+            is EndTermEvent.SetGrade -> setEndTermGrade(event.courseId, event.grade)
+            is EndTermEvent.Confirm -> confirmEndTerm(event.termName)
+            EndTermEvent.RequestStartNewTerm -> requestStartNewTerm()
+            EndTermEvent.OpenAcademicRecords -> openAcademicRecords()
+        }
+    }
+
+    val addCourseUiState: StateFlow<AddCourseUiState> = combine(
+        addCourseQuery,
+        addCourseSuggestions,
+        addableCourseCount,
+        enrolledSections,
+    ) { query, suggestions, addableCount, sections ->
+        AddCourseUiState(
+            query = query,
+            suggestions = suggestions,
+            addableCount = addableCount,
+            enrolledSections = sections,
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        AddCourseUiState(),
+    )
+
+    fun onAddCourseEvent(event: AddCourseEvent) {
+        when (event) {
+            is AddCourseEvent.QueryChange -> onAddCourseQueryChange(event.query)
+            is AddCourseEvent.Navigate -> navigateTo(event.destination)
+            is AddCourseEvent.AddCatalogCourse -> addCatalogCourseToMine(event.courseId)
+            is AddCourseEvent.EnrollSection -> toggleSectionEnrolled(event.section, true)
+            is AddCourseEvent.AddManualCourse -> addManualCourse(
+                name = event.name,
+                code = event.code,
+                department = event.department,
+                credits = event.credits,
+                sectionCode = event.sectionCode,
+                instructor = event.instructor,
+                examDate = event.examDate,
+                examStartTime = event.examStartTime,
+                examEndTime = event.examEndTime,
+                sessions = event.sessions,
+            )
+        }
+    }
+
+    private data class ScheduleCoreSlice(
+        val generationState: GenerationState,
+        val isGenerating: Boolean,
+        val optimizationPreference: OptimizationPreference,
+        val plannerConstraints: PlannerConstraints,
+        val coursesWithSections: List<CourseWithSections>,
+    )
+
+    private data class ScheduleContextSlice(
+        val preferences: UserPreferences,
+        val attendanceRecords: List<AttendanceRecord>,
+    )
+
+    private val scheduleCoreFlow = combine(
+        generationState,
+        isGenerating,
+        optimizationPreference,
+        plannerConstraints,
+        coursesWithSections,
+    ) { generation, generating, pref, constraints, courses ->
+        ScheduleCoreSlice(generation, generating, pref, constraints, courses)
+    }
+
+    private val scheduleContextFlow = combine(
+        userPreferences,
+        attendanceRecords,
+    ) { preferences, records ->
+        ScheduleContextSlice(preferences, records)
+    }
+
+    val scheduleUiState: StateFlow<ScheduleUiState> = combine(
+        scheduleCoreFlow,
+        scheduleContextFlow,
+    ) { core, context ->
+        ScheduleUiState(
+            generationState = core.generationState,
+            isGenerating = core.isGenerating,
+            optimizationPreference = core.optimizationPreference,
+            plannerConstraints = core.plannerConstraints,
+            coursesWithSections = core.coursesWithSections,
+            preferences = context.preferences,
+            attendanceRecords = context.attendanceRecords,
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        ScheduleUiState(),
+    )
+
+    fun onScheduleEvent(event: ScheduleEvent) {
+        when (event) {
+            is ScheduleEvent.Navigate -> navigateTo(event.destination)
+            is ScheduleEvent.SetOptimizationPreference -> setOptimizationPreference(event.preference)
+            ScheduleEvent.Generate -> runScheduleGenerator()
+            ScheduleEvent.PreviousCombination -> previousCombination()
+            ScheduleEvent.NextCombination -> nextCombination()
+            ScheduleEvent.ApplyGeneratedSchedule -> applyCurrentGeneratedSchedule()
+            is ScheduleEvent.AddBlockedSlot ->
+                addBlockedSlot(event.dayOfWeek, event.startTime, event.endTime)
+            is ScheduleEvent.RemoveBlockedSlot -> removeBlockedSlot(event.slot)
+            is ScheduleEvent.SetLockedGroup -> setLockedGroup(event.courseId, event.sectionId)
+            is ScheduleEvent.ClearLockedGroup -> clearLockedGroup(event.courseId)
+            is ScheduleEvent.SetInstructorBanned ->
+                setInstructorBanned(event.name, event.banned)
+            is ScheduleEvent.SetInstructorPreferred ->
+                setInstructorPreferred(event.name, event.preferred)
+            is ScheduleEvent.SetMaxDaysPerWeek -> setMaxDaysPerWeek(event.days)
+            ScheduleEvent.ClearPlannerConstraints -> clearPlannerConstraints()
+            is ScheduleEvent.MarkAttendance -> markAttendance(
+                sectionId = event.sectionId,
+                dateEpochDay = event.dateEpochDay,
+                startTime = event.startTime,
+                endTime = event.endTime,
+                status = event.status,
+                note = event.note,
+            )
+            is ScheduleEvent.ClearAttendance -> clearAttendance(
+                sectionId = event.sectionId,
+                dateEpochDay = event.dateEpochDay,
+                startTime = event.startTime,
+            )
+            is ScheduleEvent.DeleteAttendance -> deleteAttendance(event.id)
+        }
+    }
+
+    private data class DocumentsLibrarySlice(
+        val allCourses: List<Course>,
+        val enrolledSections: List<SectionWithDetails>,
+        val documentsWithCourse: List<DocumentWithCourse>,
+        val filteredDocuments: List<DocumentWithCourse>,
+    )
+
+    private data class DocumentsFilterSlice(
+        val selectedCourseId: Long?,
+        val selectedCategory: DocumentCategory?,
+        val searchQuery: String,
+        val onlyBookmarked: Boolean,
+    )
+
+    private val documentsLibraryFlow = combine(
+        allCourses,
+        enrolledSections,
+        documentsWithCourse,
+        filteredDocuments,
+    ) { courses, sections, documents, filtered ->
+        DocumentsLibrarySlice(courses, sections, documents, filtered)
+    }
+
+    private val documentsFilterFlow = combine(
+        selectedDocCourseId,
+        selectedDocCategory,
+        docSearchQuery,
+        onlyBookmarkedDocs,
+    ) { courseId, category, query, onlyBookmarked ->
+        DocumentsFilterSlice(courseId, category, query, onlyBookmarked)
+    }
+
+    val documentsUiState: StateFlow<DocumentsUiState> = combine(
+        documentsLibraryFlow,
+        documentsFilterFlow,
+    ) { library, filters ->
+        DocumentsUiState(
+            allCourses = library.allCourses,
+            enrolledSections = library.enrolledSections,
+            documentsWithCourse = library.documentsWithCourse,
+            filteredDocuments = library.filteredDocuments,
+            selectedCourseId = filters.selectedCourseId,
+            selectedCategory = filters.selectedCategory,
+            searchQuery = filters.searchQuery,
+            onlyBookmarked = filters.onlyBookmarked,
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        DocumentsUiState(),
+    )
+
+    fun onDocumentsEvent(event: DocumentsEvent) {
+        when (event) {
+            is DocumentsEvent.Navigate -> navigateTo(event.destination)
+            is DocumentsEvent.SelectCourseFilter -> onDocCourseFilterSelected(event.courseId)
+            is DocumentsEvent.SelectCategoryFilter -> onDocCategoryFilterSelected(event.category)
+            is DocumentsEvent.SearchQueryChange -> onDocSearchQueryChange(event.query)
+            DocumentsEvent.ToggleOnlyBookmarked -> toggleOnlyBookmarkedDocs()
+            DocumentsEvent.ClearFilters -> {
+                onDocSearchQueryChange("")
+                onDocCourseFilterSelected(null)
+                onDocCategoryFilterSelected(null)
+            }
+            is DocumentsEvent.ToggleBookmark -> toggleDocumentBookmark(event.id, event.current)
+            is DocumentsEvent.AddDocument -> addDocument(
+                courseId = event.courseId,
+                title = event.title,
+                category = event.category,
+                notes = event.notes,
+                fileUri = event.fileUri,
+                fileName = event.fileName,
+                fileSizeBytes = event.fileSizeBytes,
+                isBookmarked = event.isBookmarked,
+            )
+            is DocumentsEvent.UpdateDocument -> updateDocument(event.doc)
+            is DocumentsEvent.DeleteDocument -> deleteDocument(event.id)
+        }
+    }
+
+    private data class CoursesFilterSlice(
+        val searchQuery: String,
+        val selectedDept: String?,
+        val sortOrder: CourseSortOrder,
+        val unitsFilter: CourseUnitsFilter,
+        val degreeFilter: CourseDegreeFilter,
+    )
+
+    private data class CoursesExtraFilterSlice(
+        val dayFilter: Int?,
+        val onlyWithSessions: Boolean,
+    )
+
+    private data class CoursesCatalogSlice(
+        val filteredCourses: List<CourseWithSections>,
+        val coursesWithSections: List<CourseWithSections>,
+        val sectionsByCourse: Map<Long, List<SectionWithDetails>>,
+        val documentCountByCourse: Map<Long, Int>,
+        val departmentNames: List<String>,
+    )
+
+    private data class CoursesMetaSlice(
+        val catalogOnlyCourseCount: Int,
+        val enrolledSections: List<SectionWithDetails>,
+        val passedCourses: List<PassedCourse>,
+        val passedCourseCodes: Set<String>,
+    )
+
+    private val coursesFilterFlow = combine(
+        searchQuery,
+        selectedDepartment,
+        sortOrder,
+        unitsFilter,
+        degreeFilter,
+    ) { query, department, order, units, degree ->
+        CoursesFilterSlice(query, department, order, units, degree)
+    }
+
+    private val coursesExtraFilterFlow = combine(
+        dayFilter,
+        onlyWithSessions,
+    ) { day, only ->
+        CoursesExtraFilterSlice(day, only)
+    }
+
+    private val coursesCatalogFlow = combine(
+        filteredCourses,
+        coursesWithSections,
+        sectionsByCourse,
+        documentCountByCourse,
+        departmentNames,
+    ) { filtered, all, sections, docCounts, departments ->
+        CoursesCatalogSlice(filtered, all, sections, docCounts, departments)
+    }
+
+    private val coursesMetaFlow = combine(
+        catalogOnlyCourseCount,
+        enrolledSections,
+        passedCourses,
+        passedCourseCodes,
+    ) { catalogOnly, sections, passed, passedCodes ->
+        CoursesMetaSlice(catalogOnly, sections, passed, passedCodes)
+    }
+
+    val coursesUiState: StateFlow<CoursesUiState> = combine(
+        coursesFilterFlow,
+        coursesExtraFilterFlow,
+        coursesCatalogFlow,
+        coursesMetaFlow,
+    ) { filters, extra, catalog, meta ->
+        CoursesUiState(
+            searchQuery = filters.searchQuery,
+            selectedDept = filters.selectedDept,
+            sortOrder = filters.sortOrder,
+            unitsFilter = filters.unitsFilter,
+            degreeFilter = filters.degreeFilter,
+            dayFilter = extra.dayFilter,
+            onlyWithSessions = extra.onlyWithSessions,
+            filteredCourses = catalog.filteredCourses,
+            coursesWithSections = catalog.coursesWithSections,
+            sectionsByCourse = catalog.sectionsByCourse,
+            documentCountByCourse = catalog.documentCountByCourse,
+            departmentNames = catalog.departmentNames,
+            catalogOnlyCourseCount = meta.catalogOnlyCourseCount,
+            enrolledSections = meta.enrolledSections,
+            passedCourses = meta.passedCourses,
+            passedCourseCodes = meta.passedCourseCodes,
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        CoursesUiState(),
+    )
+
+    fun onCoursesEvent(event: CoursesEvent) {
+        when (event) {
+            is CoursesEvent.Navigate -> navigateTo(event.destination)
+            CoursesEvent.OpenAddCourse -> openAddCourse()
+            CoursesEvent.OpenPassedCourses -> openPassedCourses()
+            is CoursesEvent.OpenCourseDocuments -> navigateToCourseDocuments(event.courseId)
+            is CoursesEvent.SearchQueryChange -> onSearchQueryChange(event.query)
+            is CoursesEvent.SetSortOrder -> setSortOrder(event.order)
+            is CoursesEvent.SelectDepartment -> onDepartmentSelected(event.department)
+            is CoursesEvent.SetUnitsFilter -> setUnitsFilter(event.filter)
+            is CoursesEvent.SetDegreeFilter -> setDegreeFilter(event.filter)
+            is CoursesEvent.SetDayFilter -> setDayFilter(event.dayOfWeek)
+            is CoursesEvent.SetOnlyWithSessions -> setOnlyWithSessions(event.only)
+            CoursesEvent.ClearCourseFilters -> clearCourseFilters()
+            is CoursesEvent.AddCatalogCourse -> addCatalogCourseToMine(event.courseId)
+            is CoursesEvent.ToggleCourseSelectedForGeneration ->
+                toggleCourseSelectedForGeneration(event.courseId, event.isSelected)
+            is CoursesEvent.ToggleSectionEnrolled ->
+                toggleSectionEnrolled(event.section, event.isEnrolled)
+            is CoursesEvent.DeleteSection -> deleteSection(event.sectionId, event.sectionCode)
+            is CoursesEvent.AddManualCourse -> addManualCourse(
+                name = event.name,
+                code = event.code,
+                department = event.department,
+                credits = event.credits,
+                sectionCode = event.sectionCode,
+                instructor = event.instructor,
+                examDate = event.examDate,
+                examStartTime = event.examStartTime,
+                examEndTime = event.examEndTime,
+                sessions = event.sessions,
+            )
+            is CoursesEvent.AddSectionToCourse -> addSectionToCourse(
+                courseId = event.courseId,
+                sectionCode = event.sectionCode,
+                instructor = event.instructor,
+                examDate = event.examDate,
+                examStartTime = event.examStartTime,
+                examEndTime = event.examEndTime,
+                sessions = event.sessions,
+            )
+            is CoursesEvent.UpdateSection -> updateSection(
+                sectionId = event.sectionId,
+                sectionCode = event.sectionCode,
+                instructor = event.instructor,
+                examDate = event.examDate,
+                examStartTime = event.examStartTime,
+                examEndTime = event.examEndTime,
+                sessions = event.sessions,
+            )
+            is CoursesEvent.UpdateCourse -> updateCourse(
+                courseId = event.courseId,
+                name = event.name,
+                code = event.code,
+                department = event.department,
+                credits = event.credits,
+            )
+            is CoursesEvent.DeleteCourse -> deleteCourse(event.courseId, event.courseName)
+        }
+    }
+
+    private data class SettingsDataSlice(
+        val coursesWithSections: List<CourseWithSections>,
+        val enrolledSections: List<SectionWithDetails>,
+        val preferences: UserPreferences,
+        val dataCounts: DataCounts,
+        val optimizationPreference: OptimizationPreference,
+    )
+
+    private data class SettingsMessageSlice(
+        val userMessage: String?,
+        val isErrorMessage: Boolean,
+        val pendingBackupRestore: BackupArchive?,
+    )
+
+    private val settingsDataFlow = combine(
+        coursesWithSections,
+        enrolledSections,
+        userPreferences,
+        dataCounts,
+        optimizationPreference,
+    ) { courses, sections, preferences, counts, optimization ->
+        SettingsDataSlice(courses, sections, preferences, counts, optimization)
+    }
+
+    private val settingsMessageFlow = combine(
+        userMessage,
+        isErrorMessage,
+        pendingBackupRestore,
+    ) { message, isError, restore ->
+        SettingsMessageSlice(message, isError, restore)
+    }
+
+    val settingsUiState: StateFlow<SettingsUiState> = combine(
+        settingsDataFlow,
+        settingsMessageFlow,
+    ) { data, messages ->
+        SettingsUiState(
+            coursesWithSections = data.coursesWithSections,
+            enrolledSections = data.enrolledSections,
+            preferences = data.preferences,
+            dataCounts = data.dataCounts,
+            userMessage = messages.userMessage,
+            isErrorMessage = messages.isErrorMessage,
+            pendingBackupRestore = messages.pendingBackupRestore,
+            optimizationPreference = data.optimizationPreference,
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        SettingsUiState(),
+    )
+
+    fun onSettingsEvent(event: SettingsEvent) {
+        when (event) {
+            is SettingsEvent.SetThemeMode -> setThemeMode(event.mode)
+            is SettingsEvent.SetColorTheme -> setColorTheme(event.theme)
+            is SettingsEvent.SetShowThursday -> setShowThursday(event.show)
+            is SettingsEvent.SetTimetableDensity -> setTimetableDensity(event.density)
+            is SettingsEvent.SetSemesterStartEpochDay -> setSemesterStartEpochDay(event.epochDay)
+            is SettingsEvent.SetFirstWeekIsOdd -> setFirstWeekIsOdd(event.firstWeekIsOdd)
+            is SettingsEvent.SetOptimizationPreference ->
+                setOptimizationPreference(event.preference)
+            is SettingsEvent.SetAbsenceLimit -> setAbsenceLimit(event.limit)
+            is SettingsEvent.SetNotificationsEnabled -> setNotificationsEnabled(event.enabled)
+            is SettingsEvent.SetReminderLeadMinutes -> setReminderLeadMinutes(event.minutes)
+            is SettingsEvent.SetStudentProfile ->
+                setStudentProfile(event.name, event.major, event.semester)
+            is SettingsEvent.SetCreditTarget -> setCreditTarget(event.target)
+            is SettingsEvent.ReportImportFileReadFailed ->
+                reportImportFileReadFailed(event.detail, event.displayName)
+            is SettingsEvent.ReportImportFileEmpty -> reportImportFileEmpty(event.displayName)
+            is SettingsEvent.ImportPortalBytes ->
+                importPortalBytes(event.bytes, event.displayName, event.clearExisting)
+            is SettingsEvent.ImportData ->
+                importData(event.content, event.isJson, event.clearExisting)
+            is SettingsEvent.ExportBackupZip -> exportBackupZip(event.uri)
+            is SettingsEvent.PrepareBackupRestore -> prepareBackupRestore(event.uri)
+            SettingsEvent.CancelBackupRestore -> cancelBackupRestore()
+            SettingsEvent.ConfirmBackupRestore -> confirmBackupRestore()
+            SettingsEvent.ClearScheduleOnly -> clearScheduleOnly()
+            is SettingsEvent.DeleteSelectedData -> deleteSelectedData(event.selection)
+            SettingsEvent.DismissUserMessage -> dismissUserMessage()
+        }
     }
 
     companion object {

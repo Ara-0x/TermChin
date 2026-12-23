@@ -1,7 +1,6 @@
 package ir.courseplanner.app.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -31,40 +30,28 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.GroupAdd
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.automirrored.filled.Sort
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -85,10 +72,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ir.courseplanner.app.data.model.ClassSession
 import ir.courseplanner.app.data.model.Course
-import ir.courseplanner.app.data.model.CourseWithSections
 import ir.courseplanner.app.data.model.SectionWithDetails
-import ir.courseplanner.app.data.model.WeekType
-import ir.courseplanner.app.ui.AppDestination
 import ir.courseplanner.app.ui.ManualSessionInput
 import ir.courseplanner.app.ui.CourseDegreeFilter
 import ir.courseplanner.app.ui.CoursePlannerViewModel
@@ -97,11 +81,15 @@ import ir.courseplanner.app.ui.CourseUnitsFilter
 import ir.courseplanner.app.ui.FILTERABLE_DAYS
 import ir.courseplanner.app.ui.components.AddCourseDialog
 import ir.courseplanner.app.ui.components.AddSectionDialog
+import ir.courseplanner.app.engine.ScheduleEngine
 import ir.courseplanner.app.ui.components.EditCourseDialog
 import ir.courseplanner.app.ui.components.PageHeader
+import ir.courseplanner.app.ui.presentation.courses.CoursesEvent
+import ir.courseplanner.app.ui.presentation.courses.CoursesUiState
 import ir.courseplanner.app.ui.screens.courses.CatalogQuickAddResults
 import ir.courseplanner.app.ui.screens.courses.CourseCard
 import ir.courseplanner.app.ui.screens.courses.FilterLabelRow
+import ir.courseplanner.app.ui.theme.AuroraSurface
 import ir.courseplanner.app.ui.theme.TermChinDesign
 import ir.courseplanner.app.util.JalaliDate
 
@@ -110,21 +98,35 @@ fun CoursesScreen(
     viewModel: CoursePlannerViewModel,
     modifier: Modifier = Modifier
 ) {
-    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
-    val selectedDept by viewModel.selectedDepartment.collectAsStateWithLifecycle()
-    val sortOrder by viewModel.sortOrder.collectAsStateWithLifecycle()
-    val filteredCourses by viewModel.filteredCourses.collectAsStateWithLifecycle()
-    val allCoursesWithSections by viewModel.coursesWithSections.collectAsStateWithLifecycle()
-    val sectionsByCourse by viewModel.sectionsByCourse.collectAsStateWithLifecycle()
-    val documentCountByCourse by viewModel.documentCountByCourse.collectAsStateWithLifecycle()
-    val departmentNames by viewModel.departmentNames.collectAsStateWithLifecycle()
-    val catalogOnlyCourseCount by viewModel.catalogOnlyCourseCount.collectAsStateWithLifecycle()
+    val state by viewModel.coursesUiState.collectAsStateWithLifecycle()
+    CoursesContent(
+        state = state,
+        onEvent = viewModel::onCoursesEvent,
+        modifier = modifier,
+    )
+}
+
+@Composable
+internal fun CoursesContent(
+    state: CoursesUiState,
+    onEvent: (CoursesEvent) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val searchQuery = state.searchQuery
+    val selectedDept = state.selectedDept
+    val sortOrder = state.sortOrder
+    val filteredCourses = state.filteredCourses
+    val allCoursesWithSections = state.coursesWithSections
+    val sectionsByCourse = state.sectionsByCourse
+    val documentCountByCourse = state.documentCountByCourse
+    val departmentNames = state.departmentNames
+    val catalogOnlyCourseCount = state.catalogOnlyCourseCount
     val selectedCount = remember(allCoursesWithSections) {
         allCoursesWithSections.count { it.course.isSelectedForGeneration }
     }
-    val enrolledSections by viewModel.enrolledSections.collectAsStateWithLifecycle()
-    val passedCourses by viewModel.passedCourses.collectAsStateWithLifecycle()
-    val passedCourseCodes by viewModel.passedCourseCodes.collectAsStateWithLifecycle()
+    val enrolledSections = state.enrolledSections
+    val passedCourses = state.passedCourses
+    val passedCourseCodes = state.passedCourseCodes
 
     var showAddCourseDialog by remember { mutableStateOf(false) }
     var courseForAddSection by remember { mutableStateOf<Course?>(null) }
@@ -141,9 +143,10 @@ fun CoursesScreen(
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
+        containerColor = Color.Transparent,
         floatingActionButton = {
             ExtendedFloatingActionButton(
-                onClick = { viewModel.openAddCourse() },
+                onClick = { onEvent(CoursesEvent.OpenAddCourse) },
                 icon = { Icon(Icons.Default.Add, contentDescription = "افزودن درس") },
                 text = { Text("افزودن درس", fontWeight = FontWeight.Bold, fontSize = 13.sp) },
                 containerColor = MaterialTheme.colorScheme.primary,
@@ -183,7 +186,7 @@ fun CoursesScreen(
                                 CourseSortOrder.CREDITS_DESC -> CourseSortOrder.CODE
                                 CourseSortOrder.CODE -> CourseSortOrder.NAME
                             }
-                            viewModel.setSortOrder(next)
+                            onEvent(CoursesEvent.SetSortOrder(next))
                         }
                     )
                 },
@@ -196,7 +199,7 @@ fun CoursesScreen(
             // bordered surface drew two rectangles around one input.
             OutlinedTextField(
                 value = searchQuery,
-                onValueChange = { viewModel.onSearchQueryChange(it) },
+                onValueChange = { onEvent(CoursesEvent.SearchQueryChange(it)) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("course_search_input"),
@@ -216,7 +219,7 @@ fun CoursesScreen(
                 },
                 trailingIcon = {
                     if (searchQuery.isNotBlank()) {
-                        IconButton(onClick = { viewModel.onSearchQueryChange("") }) {
+                        IconButton(onClick = { onEvent(CoursesEvent.SearchQueryChange("")) }) {
                             Icon(Icons.Default.Clear, contentDescription = "پاک کردن جست‌وجو")
                         }
                     }
@@ -238,7 +241,7 @@ fun CoursesScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(TermChinDesign.RowShape)
-                    .clickable { viewModel.openPassedCourses() }
+                    .clickable { onEvent(CoursesEvent.OpenPassedCourses) }
                     .testTag("open_passed_courses")
                     .padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -306,10 +309,10 @@ fun CoursesScreen(
             // Advanced filter panel (department / degree / units / day):
             // collapsible so the list stays compact. Status tabs + sort live
             // pinned below, always visible. Badge shows the active-filter count.
-            val unitsFilter by viewModel.unitsFilter.collectAsStateWithLifecycle()
-            val degreeFilter by viewModel.degreeFilter.collectAsStateWithLifecycle()
-            val dayFilter by viewModel.dayFilter.collectAsStateWithLifecycle()
-            val onlyWithSessions by viewModel.onlyWithSessions.collectAsStateWithLifecycle()
+            val unitsFilter = state.unitsFilter
+            val degreeFilter = state.degreeFilter
+            val dayFilter = state.dayFilter
+            val onlyWithSessions = state.onlyWithSessions
             var filtersExpanded by remember { mutableStateOf(false) }
             val activeFilterCount =
                 (if (selectedDept != null) 1 else 0) +
@@ -327,7 +330,7 @@ fun CoursesScreen(
                 "دارای ساعت".takeIf { onlyWithSessions }
             ).joinToString(" • ")
 
-            Surface(
+            AuroraSurface(
                 shape = TermChinDesign.CardShape,
                 color = MaterialTheme.colorScheme.surface,
                 border = androidx.compose.foundation.BorderStroke(
@@ -376,7 +379,7 @@ fun CoursesScreen(
                         }
                         Spacer(modifier = Modifier.weight(1f))
                         if (activeFilterCount > 0) {
-                            TextButton(onClick = { viewModel.clearCourseFilters() }) {
+                            TextButton(onClick = { onEvent(CoursesEvent.ClearCourseFilters) }) {
                                 Text("حذف همه", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
@@ -423,7 +426,9 @@ fun CoursesScreen(
                             FilterChip(
                                 selected = isSelected,
                                 onClick = {
-                                    viewModel.onDepartmentSelected(if (dept == "همه") null else dept)
+                                    onEvent(
+                                        CoursesEvent.SelectDepartment(if (dept == "همه") null else dept)
+                                    )
                                 },
                                 label = {
                                     Text(
@@ -453,7 +458,7 @@ fun CoursesScreen(
                             val isSelected = degreeFilter == filter
                             FilterChip(
                                 selected = isSelected,
-                                onClick = { viewModel.setDegreeFilter(filter) },
+                                onClick = { onEvent(CoursesEvent.SetDegreeFilter(filter)) },
                                 label = {
                                     Text(
                                         text = filter.titleFa,
@@ -482,7 +487,7 @@ fun CoursesScreen(
                             val isSelected = unitsFilter == filter
                             FilterChip(
                                 selected = isSelected,
-                                onClick = { viewModel.setUnitsFilter(filter) },
+                                onClick = { onEvent(CoursesEvent.SetUnitsFilter(filter)) },
                                 label = {
                                     Text(
                                         text = filter.titleFa,
@@ -510,7 +515,7 @@ fun CoursesScreen(
                     ) {
                         FilterChip(
                             selected = onlyWithSessions,
-                            onClick = { viewModel.setOnlyWithSessions(!onlyWithSessions) },
+                            onClick = { onEvent(CoursesEvent.SetOnlyWithSessions(!onlyWithSessions)) },
                             label = {
                                 Text(
                                     "فقط دارای ساعت کلاسی",
@@ -536,7 +541,7 @@ fun CoursesScreen(
                     ) {
                         FilterChip(
                             selected = dayFilter == null,
-                            onClick = { viewModel.setDayFilter(null) },
+                            onClick = { onEvent(CoursesEvent.SetDayFilter(null)) },
                             label = { Text("همه روزها", fontSize = 11.5.sp) },
                             shape = TermChinDesign.ControlShape
                         )
@@ -544,7 +549,9 @@ fun CoursesScreen(
                             val isSelected = dayFilter == day
                             FilterChip(
                                 selected = isSelected,
-                                onClick = { viewModel.setDayFilter(if (isSelected) null else day) },
+                                onClick = {
+                                    onEvent(CoursesEvent.SetDayFilter(if (isSelected) null else day))
+                                },
                                 label = {
                                     Text(
                                         text = ClassSession.getDayName(day),
@@ -595,7 +602,7 @@ fun CoursesScreen(
                         CatalogQuickAddResults(
                             catalogMatches = catalogMatches,
                             sectionsByCourse = sectionsByCourse,
-                            onAdd = { viewModel.addCatalogCourseToMine(it) }
+                            onAdd = { onEvent(CoursesEvent.AddCatalogCourse(it)) }
                         )
                         Text(
                             text = "در «دروس من» چیزی با این مشخصات یافت نشد.",
@@ -611,7 +618,7 @@ fun CoursesScreen(
                         .weight(1f),
                     contentAlignment = Alignment.Center
                 ) {
-                    Surface(
+                    AuroraSurface(
                         shape = TermChinDesign.CardShape,
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
                         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
@@ -678,7 +685,7 @@ fun CoursesScreen(
                                 )
                                 Spacer(modifier = Modifier.height(14.dp))
                                 Button(
-                                    onClick = { viewModel.openAddCourse() },
+                                    onClick = { onEvent(CoursesEvent.OpenAddCourse) },
                                     shape = TermChinDesign.RowShape
                                 ) {
                                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -703,14 +710,14 @@ fun CoursesScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Button(
-                                        onClick = { viewModel.openAddCourse() },
+                                        onClick = { onEvent(CoursesEvent.OpenAddCourse) },
                                         shape = TermChinDesign.RowShape
                                     ) {
                                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text("افزودن درس")
                                     }
-                                    TextButton(onClick = { viewModel.clearCourseFilters() }) {
+                                    TextButton(onClick = { onEvent(CoursesEvent.ClearCourseFilters) }) {
                                         Text("حذف همه فیلترها", fontWeight = FontWeight.Bold)
                                     }
                                 }
@@ -733,7 +740,7 @@ fun CoursesScreen(
                             CatalogQuickAddResults(
                                 catalogMatches = catalogMatches,
                                 sectionsByCourse = sectionsByCourse,
-                                onAdd = { viewModel.addCatalogCourseToMine(it) }
+                                onAdd = { onEvent(CoursesEvent.AddCatalogCourse(it)) }
                             )
                         }
                     }
@@ -747,13 +754,18 @@ fun CoursesScreen(
                                 ir.courseplanner.app.data.model.normalizeCode(cws.course.code)
                             ),
                             onOpenDocuments = {
-                                viewModel.navigateToCourseDocuments(cws.course.id)
+                                onEvent(CoursesEvent.OpenCourseDocuments(cws.course.id))
                             },
                             onToggleSelectedForGeneration = { isSelected ->
-                                viewModel.toggleCourseSelectedForGeneration(cws.course.id, isSelected)
+                                onEvent(
+                                    CoursesEvent.ToggleCourseSelectedForGeneration(
+                                        cws.course.id,
+                                        isSelected,
+                                    )
+                                )
                             },
                             onSelectSection = { sec, isEnrolled ->
-                                viewModel.toggleSectionEnrolled(sec, isEnrolled)
+                                onEvent(CoursesEvent.ToggleSectionEnrolled(sec, isEnrolled))
                             },
                             onAddSectionClick = {
                                 courseForAddSection = cws.course
@@ -765,13 +777,13 @@ fun CoursesScreen(
                                 courseToDelete = cws.course
                             },
                             onDeleteSectionClick = { sec ->
-                                viewModel.deleteSection(sec.section.id, sec.sectionCode)
+                                onEvent(CoursesEvent.DeleteSection(sec.section.id, sec.sectionCode))
                             },
                             onEditSectionClick = { sec ->
                                 sectionToEdit = sec
                             },
                             checkConflict = { sec ->
-                                viewModel.checkConflictForCandidate(sec)
+                                ScheduleEngine.findConflictWithCurrent(sec, enrolledSections)
                             }
                         )
                     }
@@ -785,17 +797,19 @@ fun CoursesScreen(
         AddCourseDialog(
             onDismiss = { showAddCourseDialog = false },
             onConfirm = { name, code, dept, credits, secCode, instructor, examDate, examStart, examEnd, sessions ->
-                viewModel.addManualCourse(
-                    name = name,
-                    code = code,
-                    department = dept,
-                    credits = credits,
-                    sectionCode = secCode,
-                    instructor = instructor,
-                    examDate = examDate,
-                    examStartTime = examStart,
-                    examEndTime = examEnd,
-                    sessions = sessions
+                onEvent(
+                    CoursesEvent.AddManualCourse(
+                        name = name,
+                        code = code,
+                        department = dept,
+                        credits = credits,
+                        sectionCode = secCode,
+                        instructor = instructor,
+                        examDate = examDate,
+                        examStartTime = examStart,
+                        examEndTime = examEnd,
+                        sessions = sessions,
+                    )
                 )
                 showAddCourseDialog = false
             }
@@ -808,14 +822,16 @@ fun CoursesScreen(
             course = targetCourse,
             onDismiss = { courseForAddSection = null },
             onConfirm = { secCode, instructor, examDate, examStart, examEnd, sessions ->
-                viewModel.addSectionToCourse(
-                    courseId = targetCourse.id,
-                    sectionCode = secCode,
-                    instructor = instructor,
-                    examDate = examDate,
-                    examStartTime = examStart,
-                    examEndTime = examEnd,
-                    sessions = sessions
+                onEvent(
+                    CoursesEvent.AddSectionToCourse(
+                        courseId = targetCourse.id,
+                        sectionCode = secCode,
+                        instructor = instructor,
+                        examDate = examDate,
+                        examStartTime = examStart,
+                        examEndTime = examEnd,
+                        sessions = sessions,
+                    )
                 )
                 courseForAddSection = null
             }
@@ -828,14 +844,16 @@ fun CoursesScreen(
             course = targetSection.course,
             onDismiss = { sectionToEdit = null },
             onConfirm = { secCode, instructor, examDate, examStart, examEnd, sessions ->
-                viewModel.updateSection(
-                    sectionId = targetSection.section.id,
-                    sectionCode = secCode,
-                    instructor = instructor,
-                    examDate = examDate,
-                    examStartTime = examStart,
-                    examEndTime = examEnd,
-                    sessions = sessions
+                onEvent(
+                    CoursesEvent.UpdateSection(
+                        sectionId = targetSection.section.id,
+                        sectionCode = secCode,
+                        instructor = instructor,
+                        examDate = examDate,
+                        examStartTime = examStart,
+                        examEndTime = examEnd,
+                        sessions = sessions,
+                    )
                 )
                 sectionToEdit = null
             },
@@ -863,12 +881,14 @@ fun CoursesScreen(
             course = targetCourse,
             onDismiss = { courseToEdit = null },
             onConfirm = { name, code, department, credits ->
-                viewModel.updateCourse(
-                    courseId = targetCourse.id,
-                    name = name,
-                    code = code,
-                    department = department,
-                    credits = credits
+                onEvent(
+                    CoursesEvent.UpdateCourse(
+                        courseId = targetCourse.id,
+                        name = name,
+                        code = code,
+                        department = department,
+                        credits = credits,
+                    )
                 )
                 courseToEdit = null
             }
@@ -885,7 +905,7 @@ fun CoursesScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        viewModel.deleteCourse(targetCourse.id, targetCourse.name)
+                        onEvent(CoursesEvent.DeleteCourse(targetCourse.id, targetCourse.name))
                         courseToDelete = null
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
@@ -913,7 +933,7 @@ private fun SortChip(
     sortOrder: CourseSortOrder,
     onClick: () -> Unit
 ) {
-    Surface(
+    AuroraSurface(
         onClick = onClick,
         shape = TermChinDesign.ControlShape,
         color = MaterialTheme.colorScheme.surface,

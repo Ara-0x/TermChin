@@ -46,8 +46,6 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -93,6 +91,11 @@ import ir.courseplanner.app.ui.components.AttendanceSummaryCard
 import ir.courseplanner.app.ui.components.EndTermConfirmDialog
 import ir.courseplanner.app.ui.components.TimetableItem
 import ir.courseplanner.app.ui.components.WeeklyTimetable
+import ir.courseplanner.app.ui.presentation.home.HomeEvent
+import ir.courseplanner.app.ui.presentation.home.HomeUiState
+import ir.courseplanner.app.ui.theme.AuroraCard
+import ir.courseplanner.app.ui.theme.AuroraIconBadge
+import ir.courseplanner.app.ui.theme.AuroraTone
 import ir.courseplanner.app.ui.theme.TermChinDesign
 import ir.courseplanner.app.ui.theme.isDarkTheme
 import ir.courseplanner.app.ui.theme.tinted
@@ -107,32 +110,42 @@ import kotlinx.coroutines.launch
  * time-sensitive rows can never disagree. Pure decisions (states, attention
  * list, progress safety) live in HomeDashboard.kt on explicit inputs.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
     viewModel: CoursePlannerViewModel,
     modifier: Modifier = Modifier
 ) {
+    val state by viewModel.homeUiState.collectAsStateWithLifecycle()
+    HomeContent(
+        state = state,
+        onEvent = viewModel::onHomeEvent,
+        modifier = modifier,
+    )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun HomeContent(
+    state: HomeUiState,
+    onEvent: (HomeEvent) -> Unit,
+    modifier: Modifier = Modifier
+) {
     val context = LocalContext.current
-    val enrolledSections by viewModel.enrolledSections.collectAsStateWithLifecycle()
-    val conflicts by viewModel.enrolledConflicts.collectAsStateWithLifecycle()
-    val examWarnings by viewModel.enrolledExamWarnings.collectAsStateWithLifecycle()
-    val metrics by viewModel.enrolledMetrics.collectAsStateWithLifecycle()
-    val preferences by viewModel.userPreferences.collectAsStateWithLifecycle()
-    val allDocs by viewModel.documentsWithCourse.collectAsStateWithLifecycle()
+    val enrolledSections = state.enrolledSections
+    val conflicts = state.conflicts
+    val examWarnings = state.examWarnings
+    val metrics = state.metrics
+    val preferences = state.preferences
+    val attendanceRecords = state.attendanceRecords
+    val attendanceByCourse = state.attendanceByCourse
+    val passedCourses = state.passedCourses
+    val currentTermCourseCount = state.currentTermCourseCount
     // Lifecycle-aware clock: ticks only while this screen is collected, so the
     // countdown and day rollover stay correct without leaking background jobs.
-    val tick by viewModel.dashboardTick.collectAsStateWithLifecycle()
-    val attendanceRecords by viewModel.attendanceRecords.collectAsStateWithLifecycle()
-    val attendanceByCourse by viewModel.attendanceByCourse.collectAsStateWithLifecycle()
-    val passedCourses by viewModel.passedCourses.collectAsStateWithLifecycle()
-    val currentTermCourseCount by viewModel.currentTermCourseCount.collectAsStateWithLifecycle()
+    val tick = state.tick
     // The Documents screen intentionally exposes material only for finalized
     // courses, so the dashboard must use that same scope for its badge.
-    val visibleDocumentCount = remember(allDocs, enrolledSections) {
-        val enrolledCourseIds = enrolledSections.map { it.course.id }.toSet()
-        allDocs.count { it.course.id in enrolledCourseIds }
-    }
+    val visibleDocumentCount = state.visibleDocumentCount
     val scrollState = rememberScrollState()
 
     // The timetable button in the hero scrolls to the real weekly timetable
@@ -231,16 +244,16 @@ fun HomeScreen(
             isTermActive = preferences.isTermActive,
             hasCurrentTermCourses = currentTermCourseCount > 0,
             onEndTerm = { showEndTermConfirm = true },
-            onAcademicRecords = { viewModel.openAcademicRecords() },
-            onStartNewTerm = { viewModel.requestStartNewTerm() },
+            onAcademicRecords = { onEvent(HomeEvent.OpenAcademicRecords) },
+            onStartNewTerm = { onEvent(HomeEvent.RequestStartNewTerm) },
             modifier = Modifier.dashboardEntrance(0)
         )
 
         if (!preferences.isTermActive) {
             InactiveTermCard(
                 archivedRecordsAvailable = true,
-                onStartNewTerm = { viewModel.requestStartNewTerm() },
-                onOpenRecords = { viewModel.openAcademicRecords() },
+                onStartNewTerm = { onEvent(HomeEvent.RequestStartNewTerm) },
+                onOpenRecords = { onEvent(HomeEvent.OpenAcademicRecords) },
                 modifier = Modifier.dashboardEntrance(1)
             )
         }
@@ -252,7 +265,7 @@ fun HomeScreen(
                 todayClasses = todaysClasses,
                 state = nowNextState,
                 nowMinutes = now.nowMinutes,
-                onManageCourses = { viewModel.navigateTo(AppDestination.COURSES) },
+                onManageCourses = { onEvent(HomeEvent.Navigate(AppDestination.COURSES)) },
                 modifier = Modifier.dashboardEntrance(2)
             )
         }
@@ -277,7 +290,7 @@ fun HomeScreen(
                 enrolledSections = enrolledSections,
                 statsByCourse = attendanceByCourse,
                 absenceLimit = preferences.absenceLimit,
-                onOpenAttendance = { viewModel.openAttendance() },
+                onOpenAttendance = { onEvent(HomeEvent.OpenAttendance) },
                 modifier = Modifier.dashboardEntrance(4)
             )
         }
@@ -292,7 +305,7 @@ fun HomeScreen(
                         AttentionKind.EXAM_CONFLICT,
                         AttentionKind.EXAM_WARNING -> scrollToExams()
                         AttentionKind.MISSING_SEMESTER_START ->
-                            viewModel.navigateTo(AppDestination.SETTINGS)
+                            onEvent(HomeEvent.Navigate(AppDestination.SETTINGS))
                     }
                 },
                 modifier = Modifier.dashboardEntrance(3)
@@ -304,8 +317,8 @@ fun HomeScreen(
         // navigation destinations (Courses / Schedule Builder live there).
         if (hasEnrolled && enrolledSections.any { it.sessions.isEmpty() }) {
             ContextualSetupCard(
-                onOpenCourses = { viewModel.navigateTo(AppDestination.COURSES) },
-                onOpenSchedule = { viewModel.navigateTo(AppDestination.SCHEDULE) },
+                onOpenCourses = { onEvent(HomeEvent.Navigate(AppDestination.COURSES)) },
+                onOpenSchedule = { onEvent(HomeEvent.Navigate(AppDestination.SCHEDULE)) },
                 modifier = Modifier.dashboardEntrance(5)
             )
         }
@@ -314,8 +327,8 @@ fun HomeScreen(
         // exists in the app; nothing here is decorative.
         if (!hasEnrolled && preferences.isTermActive) {
             GuidedEmptyState(
-                onOpenSettings = { viewModel.navigateTo(AppDestination.SETTINGS) },
-                onOpenCourses = { viewModel.navigateTo(AppDestination.COURSES) },
+                onOpenSettings = { onEvent(HomeEvent.Navigate(AppDestination.SETTINGS)) },
+                onOpenCourses = { onEvent(HomeEvent.Navigate(AppDestination.COURSES)) },
                 modifier = Modifier.dashboardEntrance(5)
             )
         } else {
@@ -326,19 +339,15 @@ fun HomeScreen(
             if (examList.isNotEmpty()) {
                 val hasExamConflict = conflicts.any { it.type == ConflictType.EXAM_OVERLAP }
 
-                Surface(
+                AuroraCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .dashboardEntrance(6)
                         .bringIntoViewRequester(examSectionRequester),
-                    shape = TermChinDesign.CardShape,
-                    color = MaterialTheme.colorScheme.surface,
-                    border = androidx.compose.foundation.BorderStroke(
-                        1.dp,
-                        if (hasExamConflict) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                    )
+                    tone = if (hasExamConflict) AuroraTone.Danger else AuroraTone.Glass,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -347,11 +356,11 @@ fun HomeScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    Icons.Default.Event,
+                                AuroraIconBadge(
+                                    icon = Icons.Default.Event,
                                     contentDescription = null,
+                                    size = 32.dp,
                                     tint = if (hasExamConflict) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Column {
@@ -544,7 +553,7 @@ fun HomeScreen(
         if (hasEnrolled && visibleDocumentCount > 0) {
             SecondaryDocumentsLine(
                 count = visibleDocumentCount,
-                onOpen = { viewModel.navigateTo(AppDestination.DOCUMENTS) },
+                onOpen = { onEvent(HomeEvent.Navigate(AppDestination.DOCUMENTS)) },
                 modifier = Modifier.dashboardEntrance(8)
             )
         }
@@ -552,7 +561,7 @@ fun HomeScreen(
         PassedCoursesShortcutCard(
             courseCount = passedCourses.size,
             totalCredits = passedCourses.sumOf { it.credits },
-            onOpen = { viewModel.openPassedCourses() },
+            onOpen = { onEvent(HomeEvent.OpenPassedCourses) },
             modifier = Modifier.dashboardEntrance(9)
         )
 
@@ -566,7 +575,7 @@ fun HomeScreen(
                 activeDays = metrics.activeDaysCount,
                 gapMinutes = metrics.totalGapMinutes,
                 courseCount = metrics.totalCourses,
-                onOptimize = { viewModel.navigateTo(AppDestination.SCHEDULE) },
+                onOptimize = { onEvent(HomeEvent.Navigate(AppDestination.SCHEDULE)) },
                 modifier = Modifier.dashboardEntrance(10)
             )
         }
@@ -599,21 +608,29 @@ fun HomeScreen(
             } else null,
             onDismiss = { attendanceTarget = null },
             onSave = { epochDay, status, note ->
-                viewModel.markAttendance(
-                    sectionId = section.section.id,
-                    dateEpochDay = epochDay,
-                    startTime = session.startTime,
-                    endTime = session.endTime,
-                    status = status,
-                    note = note
+                onEvent(
+                    HomeEvent.MarkAttendance(
+                        sectionId = section.section.id,
+                        dateEpochDay = epochDay,
+                        startTime = session.startTime,
+                        endTime = session.endTime,
+                        status = status,
+                        note = note
+                    )
                 )
                 attendanceTarget = null
             },
             onClear = {
-                viewModel.clearAttendance(section.section.id, occurrence, session.startTime)
+                onEvent(
+                    HomeEvent.ClearAttendance(
+                        sectionId = section.section.id,
+                        dateEpochDay = occurrence,
+                        startTime = session.startTime
+                    )
+                )
                 attendanceTarget = null
             },
-            onDeleteHistory = { viewModel.deleteAttendance(it) }
+            onDeleteHistory = { onEvent(HomeEvent.DeleteAttendance(it)) }
         )
     }
 
@@ -656,21 +673,29 @@ fun HomeScreen(
             blockedReason = reason,
             onDismiss = { attendanceTimetableTarget = null },
             onSave = { epochDay, status, note ->
-                viewModel.markAttendance(
-                    sectionId = section.section.id,
-                    dateEpochDay = epochDay,
-                    startTime = session.startTime,
-                    endTime = session.endTime,
-                    status = status,
-                    note = note
+                onEvent(
+                    HomeEvent.MarkAttendance(
+                        sectionId = section.section.id,
+                        dateEpochDay = epochDay,
+                        startTime = session.startTime,
+                        endTime = session.endTime,
+                        status = status,
+                        note = note
+                    )
                 )
                 attendanceTimetableTarget = null
             },
             onClear = {
-                viewModel.clearAttendance(section.section.id, occurrence, session.startTime)
+                onEvent(
+                    HomeEvent.ClearAttendance(
+                        sectionId = section.section.id,
+                        dateEpochDay = occurrence,
+                        startTime = session.startTime
+                    )
+                )
                 attendanceTimetableTarget = null
             },
-            onDeleteHistory = { viewModel.deleteAttendance(it) }
+            onDeleteHistory = { onEvent(HomeEvent.DeleteAttendance(it)) }
         )
     }
 
@@ -680,7 +705,7 @@ fun HomeScreen(
             onDismiss = { showEndTermConfirm = false },
             onConfirm = {
                 showEndTermConfirm = false
-                viewModel.openEndTerm()
+                onEvent(HomeEvent.OpenEndTerm)
             }
         )
     }
@@ -701,27 +726,21 @@ private fun TodayAttendanceCard(
     val byKey = remember(recordsToday) {
         recordsToday.associateBy { "${it.sectionId}|${it.startTime}" }
     }
-    Surface(
+    AuroraCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("home_today_attendance"),
-        shape = TermChinDesign.CardShape,
-        color = MaterialTheme.colorScheme.surface,
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-        )
+        tone = AuroraTone.Glass,
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Default.CheckCircle,
+                AuroraIconBadge(
+                    icon = Icons.Default.CheckCircle,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(TermChinDesign.IconMd)
+                    size = 30.dp,
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
@@ -798,39 +817,23 @@ private fun PassedCoursesShortcutCard(
     onOpen: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
+    AuroraCard(
         modifier = modifier
             .fillMaxWidth()
             .clip(TermChinDesign.CardShape)
             .clickable(onClick = onOpen)
             .testTag("home_passed_courses"),
-        shape = TermChinDesign.CardShape,
-        color = MaterialTheme.colorScheme.surface,
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-        )
+        tone = AuroraTone.Glass,
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(TermChinDesign.ControlShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    Icons.Default.School,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
+            AuroraIconBadge(
+                icon = Icons.Default.School,
+                contentDescription = null,
+                size = 36.dp,
+            )
             Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -869,29 +872,23 @@ private fun InactiveTermCard(
     onOpenRecords: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
+    AuroraCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("home_inactive_term"),
-        shape = TermChinDesign.CardShape,
-        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f)
-        )
+        tone = AuroraTone.Accent,
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Default.Flag,
+                AuroraIconBadge(
+                    icon = Icons.Default.Flag,
                     contentDescription = null,
+                    size = 34.dp,
                     tint = MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.size(TermChinDesign.IconMd)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -1016,29 +1013,22 @@ internal fun DashboardHeader(
     } else {
         "${JalaliDate.toFaDigits(credits)} واحد"
     }
-    // Calm tonal header: a tinted surface instead of a saturated colour block.
-    // The student's actual day — class times and warnings — is the loudest
-    // thing on the screen; the greeting sets context quietly. The colour is
-    // hoisted so the chips can derive their own layer from it.
+    // Aurora hero header: a soft primary→secondary→tertiary wash with a
+    // light-catching edge. Text stays on onPrimaryContainer, whose contrast is
+    // guarded by AppThemePaletteTest in every palette and both modes.
     val headerColor = MaterialTheme.colorScheme.tinted(
         MaterialTheme.colorScheme.primaryContainer,
         0.55f
     )
-    Surface(
+    AuroraCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("home_header_card"),
-        shape = TermChinDesign.CardShape,
-        color = headerColor,
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-        )
+        tone = AuroraTone.Hero,
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(18.dp),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(18.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
@@ -1212,39 +1202,23 @@ internal fun GuidedEmptyState(
     onOpenCourses: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Card(
+    AuroraCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("home_empty_state"),
-        shape = TermChinDesign.CardShape,
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-        )
+        tone = AuroraTone.Glass,
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    Icons.Default.School,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(TermChinDesign.EmptyArt)
-                )
-            }
+            AuroraIconBadge(
+                icon = Icons.Default.School,
+                contentDescription = null,
+                size = 52.dp,
+            )
 
             Text(
                 text = "برنامه کلاسی شما خالی است",
@@ -1358,27 +1332,19 @@ internal fun ContextualSetupCard(
     onOpenSchedule: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Card(
+    AuroraCard(
         modifier = modifier.fillMaxWidth(),
-        shape = TermChinDesign.CardShape,
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-        )
+        tone = AuroraTone.Accent,
     ) {
         Row(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                Icons.Default.AutoAwesome,
+            AuroraIconBadge(
+                icon = Icons.Default.AutoAwesome,
                 contentDescription = null,
+                size = 34.dp,
                 tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier.size(TermChinDesign.IconMd)
             )
             Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -1426,22 +1392,30 @@ internal fun SecondaryDocumentsLine(
     onOpen: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(
+    AuroraCard(
         modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+        tone = AuroraTone.Quiet,
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+            horizontal = 12.dp,
+            vertical = 4.dp,
+        ),
     ) {
         Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                Icons.Default.Description,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(TermChinDesign.IconSm)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    Icons.Default.Description,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(TermChinDesign.IconSm)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = JalaliDate.toFaDigits(count) + " \u062c\u0632\u0648\u0647 \u062b\u0628\u062a \u0634\u062f\u0647",
                 style = MaterialTheme.typography.bodyMedium,
@@ -1453,6 +1427,7 @@ internal fun SecondaryDocumentsLine(
         TextButton(onClick = onOpen) {
             Text("\u0645\u0634\u0627\u0647\u062f\u0647 \u062c\u0632\u0648\u0627\u062a", style = MaterialTheme.typography.labelLarge, maxLines = 1)
         }
+    }
     }
 }
 

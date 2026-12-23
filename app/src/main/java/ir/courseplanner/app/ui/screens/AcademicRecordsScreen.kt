@@ -25,7 +25,6 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -43,9 +42,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ir.courseplanner.app.data.model.AcademicTermWithCourses
 import ir.courseplanner.app.data.model.ArchivedCourseWithSessions
 import ir.courseplanner.app.data.model.ClassSession
-import ir.courseplanner.app.data.model.TermCourseStatus
 import ir.courseplanner.app.ui.AppDestination
 import ir.courseplanner.app.ui.CoursePlannerViewModel
+import ir.courseplanner.app.ui.presentation.records.AcademicRecordsEvent
+import ir.courseplanner.app.ui.presentation.records.AcademicRecordsUiState
+import ir.courseplanner.app.ui.theme.AuroraSurface
 import ir.courseplanner.app.ui.theme.TermChinDesign
 import ir.courseplanner.app.util.JalaliDate
 
@@ -59,8 +60,22 @@ fun AcademicRecordsScreen(
     viewModel: CoursePlannerViewModel,
     modifier: Modifier = Modifier
 ) {
-    val terms by viewModel.academicTerms.collectAsStateWithLifecycle()
-    val summary by viewModel.academicRecordsSummary.collectAsStateWithLifecycle()
+    val state by viewModel.academicRecordsUiState.collectAsStateWithLifecycle()
+    AcademicRecordsContent(
+        state = state,
+        onEvent = viewModel::onAcademicRecordsEvent,
+        modifier = modifier,
+    )
+}
+
+@Composable
+internal fun AcademicRecordsContent(
+    state: AcademicRecordsUiState,
+    onEvent: (AcademicRecordsEvent) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val terms = state.terms
+    val summary = state.summary
 
     LazyColumn(
         modifier = modifier
@@ -72,7 +87,7 @@ fun AcademicRecordsScreen(
             TermPageHeader(
                 title = "سوابق تحصیلی",
                 subtitle = "ترم‌های پایان‌یافته؛ مستقل از ترم فعال.",
-                onBack = { viewModel.navigateTo(AppDestination.HOME) },
+                onBack = { onEvent(AcademicRecordsEvent.Navigate(AppDestination.HOME)) },
                 backDescription = "بازگشت به خانه"
             )
         }
@@ -102,7 +117,7 @@ private fun RecordsSummaryCard(
     courseCount: Int,
     passedCredits: Int
 ) {
-    Surface(
+    AuroraSurface(
         modifier = Modifier.fillMaxWidth(),
         shape = TermChinDesign.CardShape,
         color = MaterialTheme.colorScheme.surface,
@@ -153,7 +168,7 @@ private fun AcademicTermCard(
 ) {
     var expanded by remember(term.term.id) { mutableStateOf(initiallyExpanded) }
 
-    Surface(
+    AuroraSurface(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("academic_term_${term.term.id}"),
@@ -363,7 +378,7 @@ private fun ArchivedCourseRow(archived: ArchivedCourseWithSessions) {
 
 @Composable
 private fun EmptyRecords() {
-    Surface(
+    AuroraSurface(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 20.dp),
@@ -378,7 +393,7 @@ private fun EmptyRecords() {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Surface(
+            AuroraSurface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.primaryContainer,
                 modifier = Modifier.size(56.dp)

@@ -4,7 +4,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,11 +24,7 @@ import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.WarningAmber
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -43,7 +38,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -56,7 +50,11 @@ import ir.courseplanner.app.data.model.ClassSession
 import ir.courseplanner.app.data.model.WeekType
 import ir.courseplanner.app.engine.ScheduleEngine
 import ir.courseplanner.app.engine.ScheduleEngine.UpcomingSession
+import ir.courseplanner.app.ui.theme.AuroraCard
+import ir.courseplanner.app.ui.theme.AuroraIconBadge
+import ir.courseplanner.app.ui.theme.AuroraTone
 import ir.courseplanner.app.ui.theme.TermChinDesign
+import ir.courseplanner.app.ui.theme.auroraAccentBrush
 import ir.courseplanner.app.ui.theme.tinted
 import ir.courseplanner.app.util.JalaliDate
 import java.util.Calendar
@@ -274,13 +272,12 @@ fun DashboardSectionHeader(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
     ) {
-        Icon(
-            icon,
+        AuroraIconBadge(
+            icon = icon,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(TermChinDesign.IconMd)
+            size = 32.dp,
         )
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(10.dp))
         Text(
             text = title,
             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
@@ -311,28 +308,14 @@ internal fun NowNextCard(
     onManageCourses: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Card(
+    AuroraCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("home_now_next_card"),
-        shape = TermChinDesign.CardShape,
-        // The only persistent tinted surface on Home: it answers the
-        // student's first question — what do I need to do today? Emphasis
-        // comes from the tonal fill + elevation alone. NO colored ring: any
-        // alpha of saturated primary around this card reads as a harsh,
-        // unprofessional stripe on light themes.
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.tinted(
-                MaterialTheme.colorScheme.primaryContainer,
-                0.30f
-            )
-        ),
-        // Flat: any elevation painted a gray halo RING around the card on light
-        // themes (the tinted fill is the emphasis, not a shadow).
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+        tone = AuroraTone.Hero,
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             DashboardSectionHeader(title = "امروز چه خبر؟", icon = Icons.Default.Schedule)
@@ -544,7 +527,7 @@ private fun SessionProgress(nowMinutes: Int, session: ClassSession) {
                 .fillMaxWidth(animated)
                 .height(5.dp)
                 .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primary)
+                .background(auroraAccentBrush())
         )
     }
 }
@@ -806,17 +789,14 @@ internal fun OverviewCard(
     onOptimize: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Card(
+    AuroraCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("home_overview_card"),
-        shape = TermChinDesign.CardShape,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+        tone = AuroraTone.Glass,
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
@@ -859,16 +839,21 @@ internal fun OverviewCard(
             // No bar when the target is unset: a zero target must never render
             // a bogus (NaN) progress value.
             if (ratio != null) {
-                LinearProgressIndicator(
-                    progress = { animatedRatio.value },
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(10.dp)
-                        .clip(TermChinDesign.MicroShape),
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                    strokeCap = StrokeCap.Round
-                )
+                        .clip(TermChinDesign.MicroShape)
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(animatedRatio.value.coerceIn(0f, 1f))
+                            .height(10.dp)
+                            .clip(TermChinDesign.MicroShape)
+                            .background(auroraAccentBrush())
+                    )
+                }
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -966,33 +951,22 @@ internal fun AttentionCard(
     modifier: Modifier = Modifier
 ) {
     if (items.isEmpty()) return
-    Card(
+    AuroraCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("home_attention_card"),
-        shape = TermChinDesign.CardShape,
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.tinted(
-                MaterialTheme.colorScheme.errorContainer,
-                0.45f
-            )
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        border = BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
-        )
+        tone = AuroraTone.Danger,
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Default.WarningAmber,
+                AuroraIconBadge(
+                    icon = Icons.Default.WarningAmber,
                     contentDescription = null,
+                    size = 32.dp,
                     tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.size(TermChinDesign.IconMd)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(

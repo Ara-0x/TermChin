@@ -4,6 +4,33 @@ Notable changes to TermChin (Course Planner), newest first.
 Versions are written as `versionName (versionCode)` exactly as they appear in
 `app/build.gradle.kts` — the single source of truth also checked by CI.
 
+## [Unreleased] — Aurora design system & UDF/MVI presentation refactor
+
+A visual and architectural refresh with no schema, backup, import/export,
+reminder or widget behaviour changes.
+
+- **Aurora design system** (`ui/theme/Aurora.kt`): soft gradient page
+  background, glass/hero/danger card tones, gradient accent brushes, icon
+  badges, section headers, shared radius/spacing tokens, and `AuroraSurface` —
+  a drop-in surface that renders layered glass for full-card shapes and
+  delegates compact shapes to Material. All screens and components were
+  migrated from raw `Surface`/`Card` cards to Aurora surfaces while keeping
+  semantic palette roles for WCAG-safe text and icons.
+- **UDF/MVI presentation layer** (`ui/mvi`, `ui/presentation`): every screen now
+  has an immutable `<Feature>UiState`, a sealed `<Feature>Event` contract, a
+  ViewModel `StateFlow` facade (`combine(...).stateIn(WhileSubscribed(5000))`)
+  and an event sink. Screens are thin wrappers around internal
+  `<Feature>Content(state, onEvent)` composables, so rendering can be tested
+  and previewed without a ViewModel. UI-only state (dialogs, scroll, expanded
+  rows) stays local.
+- **App shell**: `MainActivity` collects `appUiState` and wraps the route
+  scaffold in `AuroraBackground`; the bottom bar is a glass pill with gradient
+  indicator and border.
+- **Docs**: see `docs/UI-ARCHITECTURE.md` for the design-system and contract
+  conventions.
+
+Baseline: **66 suites / 441 tests, 0 failures**.
+
 ## [2.23.0] (40) — 2026-12-18 planner constraints, full ZIP backup, reminders & widgets
 
 Students can now steer the schedule search with hard and soft constraints:

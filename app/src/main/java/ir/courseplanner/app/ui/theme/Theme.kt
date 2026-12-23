@@ -2,8 +2,10 @@ package ir.courseplanner.app.ui.theme
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
@@ -19,6 +21,19 @@ import ir.courseplanner.app.data.preferences.AppColorTheme
  */
 fun createCustomColorScheme(theme: AppColorTheme, isDark: Boolean): ColorScheme =
     paletteOf(theme).scheme(isDark)
+
+/**
+ * Material component shapes follow the same single radius scale as the
+ * custom cards, so dialogs, menus, chips and text fields never drift onto a
+ * competing corner language.
+ */
+private val TermChinShapes = Shapes(
+    extraSmall = RoundedCornerShape(TermChinDesign.MicroRadius),
+    small = RoundedCornerShape(TermChinDesign.ChipRadius),
+    medium = RoundedCornerShape(TermChinDesign.RowRadius),
+    large = RoundedCornerShape(TermChinDesign.CardRadius),
+    extraLarge = RoundedCornerShape(TermChinDesign.HeroRadius),
+)
 
 @Composable
 fun MyApplicationTheme(
@@ -38,6 +53,7 @@ fun MyApplicationTheme(
     MaterialTheme(
         colorScheme = colorScheme,
         typography = Typography,
+        shapes = TermChinShapes,
         content = content
     )
 }
