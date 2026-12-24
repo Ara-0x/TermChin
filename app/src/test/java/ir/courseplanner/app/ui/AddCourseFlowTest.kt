@@ -85,6 +85,7 @@ class AddCourseFlowTest {
     @After
     fun tearDown() {
         collectorScope.cancel()
+        if (::viewModel.isInitialized) viewModel.cancelForTest()
         Dispatchers.resetMain()
         db.close()
     }

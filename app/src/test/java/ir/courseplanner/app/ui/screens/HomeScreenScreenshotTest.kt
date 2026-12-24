@@ -29,6 +29,7 @@ import ir.courseplanner.app.data.preferences.AppColorTheme
 import ir.courseplanner.app.data.preferences.PreferencesManager
 import ir.courseplanner.app.data.repository.CourseRepository
 import ir.courseplanner.app.ui.CoursePlannerViewModel
+import ir.courseplanner.app.ui.cancelForTest
 import ir.courseplanner.app.ui.theme.MyApplicationTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -99,6 +100,7 @@ class HomeScreenScreenshotTest {
     @After
     fun tearDown() {
         collectorScope.cancel()
+        if (::viewModel.isInitialized) viewModel.cancelForTest()
         Dispatchers.resetMain()
         db.close()
     }

@@ -32,6 +32,7 @@ import ir.courseplanner.app.data.repository.CourseRepository
 import ir.courseplanner.app.engine.BlockedSlot
 import ir.courseplanner.app.engine.PlannerConstraints
 import ir.courseplanner.app.ui.CoursePlannerViewModel
+import ir.courseplanner.app.ui.cancelForTest
 import ir.courseplanner.app.ui.components.PlannerConstraintsSheet
 import ir.courseplanner.app.ui.theme.MyApplicationTheme
 import kotlinx.coroutines.CoroutineScope
@@ -74,6 +75,7 @@ class PlannerConstraintsUiTest {
     @After
     fun tearDown() {
         if (::collectorScope.isInitialized) collectorScope.cancel()
+        if (::viewModel.isInitialized) viewModel.cancelForTest()
         if (::db.isInitialized) db.close()
         Dispatchers.resetMain()
     }

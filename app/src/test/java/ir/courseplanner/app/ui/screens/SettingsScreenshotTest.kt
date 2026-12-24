@@ -29,6 +29,7 @@ import ir.courseplanner.app.data.preferences.PreferencesManager
 import ir.courseplanner.app.data.preferences.TimetableDensity
 import ir.courseplanner.app.data.repository.CourseRepository
 import ir.courseplanner.app.ui.CoursePlannerViewModel
+import ir.courseplanner.app.ui.cancelForTest
 import ir.courseplanner.app.ui.theme.MyApplicationTheme
 import ir.courseplanner.app.util.JalaliDate
 import kotlinx.coroutines.CoroutineScope
@@ -109,6 +110,7 @@ class SettingsScreenshotTest {
     @After
     fun tearDown() {
         collectorScope.cancel()
+        if (::viewModel.isInitialized) viewModel.cancelForTest()
         Dispatchers.resetMain()
         db.close()
     }
