@@ -72,6 +72,59 @@ look with a soft pink → magenta → violet hero gradient:
   a "not configured" state linking to Settings. The pure calculation lives in
   `HomeDashboard.kt` (`semesterTimeline(...)`) and is unit-tested.
 
+### Hybrid Attendance Management System
+
+Attendance combines **auto-generated course sessions** (derived from the weekly
+timetable inside the 16-week / 112-day semester window starting at
+`UserPreferences.semesterStartEpochDay`) with **manual / retroactive attendance
+records**. Sessions themselves are never stored: only deviations are persisted
+(`attendance_session_states` for cancellations/notes, `attendance_records` for
+attendance decisions with a `createdAt` audit time separate from
+`dateEpochDay`).
+
+- **Pure engine** (`engine/AttendanceEngine.kt`): `generateSessions`,
+  `buildOverview`, `analytics`, `simulate`, `sessionsInJalaliMonth` and
+  `AttendanceReminderPolicy` are the single source of truth for every number on
+  the Attendance screen, the Home summary and the simulator. Occurrence ids are
+  `sectionId:dateEpochDay:startTime`, so a repeated mark updates one record and
+  a changed timetable keeps old recorded sessions visible as synthetic rows.
+- **Business rules**: unrecorded past sessions stay «ثبت‌نشده» and are never
+  treated as absences; future and cancelled sessions are excluded from stats and
+  percentages; percentage denominator = recorded decisions only (present,
+  absent, late, excused); late counts as present and excused stays outside the
+  absence limit by default, overridable per course. A missing or non-positive
+  limit means "limit not set" (`AttendanceLimitState.NOT_CONFIGURED`) and never
+  invents a number.
+- **Persistence**: Room v8 (`MIGRATION_7_8`) adds
+  `attendance_records.createdAt`, `attendance_session_states` and
+  `attendance_policies`. Per-course policy overrides inherit null fields from
+  the existing global `absenceLimit`; all three are included in full backups and
+  restored transactionally with id remapping. Older archives without those
+  fields still import unchanged.
+- **Dashboard** (`ui/screens/AttendanceScreen.kt`): Prism hero with overall
+  percentage ring and held/present/absent/late/excused/unrecorded counters,
+  non-intrusive reminders (respecting `notificationsEnabled`), today's quick
+  actions, the «جلسات ثبت‌نشده» backlog (newest first with direct record), the
+  recorded-status distribution chart (excludes Not Recorded and Cancelled),
+  course cards (color identity, percentage, counters, progress bar, limit
+  state, pending count), the pure absence simulator (never writes records) and
+  collapsible analytics (weekly trend, course comparison, absence/late shares).
+- **Course detail**: Prism summary with limit usage (max, used, remaining, %,
+  warnings near/reached/exceeded), a Jalali monthly calendar
+  (`sessionsInJalaliMonth`) whose days show per-status dots and open the
+  session sheet, and chronological editable history with session date, status,
+  notes and creation/edit timestamps. The policy sheet inherits global settings
+  or saves a per-course limit (0 = not set), late and excused rules.
+- **Shared recording sheet** (`ui/components/AttendanceSheet.kt`) is reused by
+  Home, Schedule and Attendance: one shared bottom sheet reports/edits any past
+  session retroactively, supports an optional note, cancels/restores a session
+  (cancelling removes its record so it can never count as absence) and confirms
+  actions through the existing snackbar API.
+- **Home summary** (`ui/components/AttendanceSummaryCard.kt`) receives the
+  optional `AttendanceOverview`: it keeps its legacy snapshot-only behavior and
+  texts, and adds overall percentage, pending notice and per-course
+  percent/pending/limit state when the overview is supplied.
+
 ### Migration rule
 
 Screens should not build raw `Surface`/`Card` cards anymore. Use `AuroraSurface`

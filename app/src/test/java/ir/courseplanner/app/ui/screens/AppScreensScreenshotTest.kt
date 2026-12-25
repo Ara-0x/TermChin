@@ -169,6 +169,11 @@ class AppScreensScreenshotTest {
     fun attendance_light() = runBlocking { seedThenCapture("design_attendance_light") { AttendanceScreen(it) } }
 
     @Test
+    fun attendance_dark() = runBlocking {
+        seedThenCapture("design_attendance_dark", darkTheme = true) { AttendanceScreen(it) }
+    }
+
+    @Test
     fun passed_courses_light() = runBlocking { seedThenCapture("design_passed_courses_light") { PassedCoursesScreen(it) } }
 
     @Test

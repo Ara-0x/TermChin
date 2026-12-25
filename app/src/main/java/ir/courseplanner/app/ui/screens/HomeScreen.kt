@@ -143,6 +143,8 @@ internal fun HomeContent(
     val preferences = state.preferences
     val attendanceRecords = state.attendanceRecords
     val attendanceByCourse = state.attendanceByCourse
+    val attendanceOverview = state.attendanceOverview
+    val attendanceOverrides = state.attendanceSessionOverrides
     val passedCourses = state.passedCourses
     val currentTermCourseCount = state.currentTermCourseCount
     // Lifecycle-aware clock: ticks only while this screen is collected, so the
@@ -313,6 +315,7 @@ internal fun HomeContent(
                 enrolledSections = enrolledSections,
                 statsByCourse = attendanceByCourse,
                 absenceLimit = preferences.absenceLimit,
+                attendanceOverview = attendanceOverview,
                 onOpenAttendance = { onEvent(HomeEvent.OpenAttendance) },
                 modifier = Modifier.dashboardEntrance(4)
             )
@@ -607,6 +610,12 @@ internal fun HomeContent(
                 it.startTime == session.startTime
         }
         val started = now.nowMinutes >= session.startMinutes
+        val override = attendanceOverrides.firstOrNull {
+            it.sectionId == section.section.id &&
+                it.dateEpochDay == occurrence &&
+                it.startTime == session.startTime
+        }
+        val isCancelled = override?.isCancelled == true
         AttendanceSheet(
             section = section,
             session = session,
@@ -643,7 +652,22 @@ internal fun HomeContent(
                 )
                 attendanceTarget = null
             },
-            onDeleteHistory = { onEvent(HomeEvent.DeleteAttendance(it)) }
+            onDeleteHistory = { onEvent(HomeEvent.DeleteAttendance(it)) },
+            isCancelled = isCancelled,
+            canManageSession = true,
+            onSetCancelled = { cancelled ->
+                onEvent(
+                    HomeEvent.SetSessionCancelled(
+                        sectionId = section.section.id,
+                        dateEpochDay = occurrence,
+                        startTime = session.startTime,
+                        endTime = session.endTime,
+                        cancelled = cancelled
+                    )
+                )
+                attendanceTarget = null
+            },
+            sessionNote = override?.note.orEmpty(),
         )
     }
 
@@ -670,6 +694,11 @@ internal fun HomeContent(
             else -> null
         }
         val existing = attendanceRecords.firstOrNull {
+            it.sectionId == section.section.id &&
+                it.dateEpochDay == occurrence &&
+                it.startTime == session.startTime
+        }
+        val override = attendanceOverrides.firstOrNull {
             it.sectionId == section.section.id &&
                 it.dateEpochDay == occurrence &&
                 it.startTime == session.startTime
@@ -708,7 +737,24 @@ internal fun HomeContent(
                 )
                 attendanceTimetableTarget = null
             },
-            onDeleteHistory = { onEvent(HomeEvent.DeleteAttendance(it)) }
+            onDeleteHistory = { onEvent(HomeEvent.DeleteAttendance(it)) },
+            isCancelled = override?.isCancelled == true,
+            canManageSession = occurs,
+            onSetCancelled = if (occurs) {
+                { cancelled ->
+                    onEvent(
+                        HomeEvent.SetSessionCancelled(
+                            sectionId = section.section.id,
+                            dateEpochDay = occurrence,
+                            startTime = session.startTime,
+                            endTime = session.endTime,
+                            cancelled = cancelled
+                        )
+                    )
+                    attendanceTimetableTarget = null
+                }
+            } else null,
+            sessionNote = override?.note.orEmpty(),
         )
     }
 

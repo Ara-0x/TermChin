@@ -113,6 +113,7 @@ internal fun ScheduleContent(
     val coursesWithSections = state.coursesWithSections
     val preferences = state.preferences
     val attendanceRecords = state.attendanceRecords
+    val attendanceOverrides = state.attendanceSessionOverrides
     var attendanceTarget by remember { mutableStateOf<TimetableItem?>(null) }
     var showConstraintsSheet by remember { mutableStateOf(false) }
     val selectedCourses = coursesWithSections.filter { it.course.isSelectedForGeneration }
@@ -799,6 +800,11 @@ internal fun ScheduleContent(
                 it.dateEpochDay == occurrence &&
                 it.startTime == session.startTime
         }
+        val override = attendanceOverrides.firstOrNull {
+            it.sectionId == section.section.id &&
+                it.dateEpochDay == occurrence &&
+                it.startTime == session.startTime
+        }
         AttendanceSheet(
             section = section,
             session = session,
@@ -833,7 +839,24 @@ internal fun ScheduleContent(
                 )
                 attendanceTarget = null
             },
-            onDeleteHistory = { onEvent(ScheduleEvent.DeleteAttendance(it)) }
+            onDeleteHistory = { onEvent(ScheduleEvent.DeleteAttendance(it)) },
+            isCancelled = override?.isCancelled == true,
+            canManageSession = occurs,
+            onSetCancelled = if (occurs) {
+                { cancelled ->
+                    onEvent(
+                        ScheduleEvent.SetSessionCancelled(
+                            sectionId = section.section.id,
+                            dateEpochDay = occurrence,
+                            startTime = session.startTime,
+                            endTime = session.endTime,
+                            cancelled = cancelled,
+                        )
+                    )
+                    attendanceTarget = null
+                }
+            } else null,
+            sessionNote = override?.note.orEmpty(),
         )
     }
 }

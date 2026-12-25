@@ -6,7 +6,9 @@ import ir.courseplanner.app.data.model.AcademicTermWithCourses
 import ir.courseplanner.app.data.model.ArchivedClassSession
 import ir.courseplanner.app.data.model.ArchivedCourse
 import ir.courseplanner.app.data.model.ArchivedCourseWithSessions
+import ir.courseplanner.app.data.model.AttendancePolicyEntity
 import ir.courseplanner.app.data.model.AttendanceRecord
+import ir.courseplanner.app.data.model.AttendanceSessionOverride
 import ir.courseplanner.app.data.model.AttendanceStatus
 import ir.courseplanner.app.data.model.ClassSession
 import ir.courseplanner.app.data.model.Course
@@ -432,9 +434,40 @@ object BackupCodec {
             aObj.put("status", record.status.name)
             aObj.put("note", record.note)
             aObj.put("updatedAt", record.updatedAt)
+            aObj.put("createdAt", record.createdAt)
             attendanceArray.put(aObj)
         }
         root.put("attendanceRecords", attendanceArray)
+
+        val sessionStateArray = JSONArray()
+        for (state in data.attendanceSessionStates) {
+            val sObj = JSONObject()
+            sObj.put("id", state.id)
+            sObj.put("sectionId", state.sectionId)
+            sObj.put("dateEpochDay", state.dateEpochDay)
+            sObj.put("startTime", state.startTime)
+            sObj.put("endTime", state.endTime)
+            sObj.put("isCancelled", state.isCancelled)
+            sObj.put("note", state.note)
+            sObj.put("updatedAt", state.updatedAt)
+            sessionStateArray.put(sObj)
+        }
+        root.put("attendanceSessionStates", sessionStateArray)
+
+        val policyArray = JSONArray()
+        for (policy in data.attendancePolicies) {
+            val pObj = JSONObject()
+            pObj.put("courseId", policy.courseId)
+            if (policy.absenceLimit == null) pObj.put("absenceLimit", JSONObject.NULL)
+            else pObj.put("absenceLimit", policy.absenceLimit)
+            if (policy.lateCountsAsPresent == null) pObj.put("lateCountsAsPresent", JSONObject.NULL)
+            else pObj.put("lateCountsAsPresent", policy.lateCountsAsPresent)
+            if (policy.excusedCountsAsAbsence == null) pObj.put("excusedCountsAsAbsence", JSONObject.NULL)
+            else pObj.put("excusedCountsAsAbsence", policy.excusedCountsAsAbsence)
+            pObj.put("updatedAt", policy.updatedAt)
+            policyArray.put(pObj)
+        }
+        root.put("attendancePolicies", policyArray)
 
         val termsArray = JSONArray()
         for (termWithCourses in data.academicTerms) {
@@ -620,7 +653,55 @@ object BackupCodec {
                     endTime = aObj.optStringOrEmpty("endTime"),
                     status = aObj.parseEnum("status", "وضعیت حضور و غیاب", AttendanceStatus.PRESENT),
                     note = aObj.optStringOrEmpty("note"),
-                    updatedAt = aObj.optLong("updatedAt", 0L)
+                    updatedAt = aObj.optLong("updatedAt", 0L),
+                    // Backups written before database v8 had no createdAt field;
+                    // fall back to updatedAt so their audit time is preserved.
+                    createdAt = if (aObj.has("createdAt") && !aObj.isNull("createdAt")) {
+                        aObj.optLong("createdAt", 0L)
+                    } else {
+                        aObj.optLong("updatedAt", 0L)
+                    }
+                )
+            )
+        }
+
+        val attendanceSessionStates = mutableListOf<AttendanceSessionOverride>()
+        val sessionStateArray = root.arrayOrEmpty("attendanceSessionStates")
+        for (i in 0 until sessionStateArray.length()) {
+            val sObj = sessionStateArray.objectAt(i, "وضعیت جلسه")
+            val sectionId = sObj.optLong("sectionId", 0L)
+            if (sectionId !in sectionIds) {
+                throw BackupFormatException("وضعیت جلسه به گروهی اشاره دارد که در پشتیبان نیست.")
+            }
+            attendanceSessionStates.add(
+                AttendanceSessionOverride(
+                    id = sObj.optLong("id", 0L),
+                    sectionId = sectionId,
+                    dateEpochDay = sObj.optLong("dateEpochDay", 0L),
+                    startTime = sObj.optStringOrEmpty("startTime"),
+                    endTime = sObj.optStringOrEmpty("endTime"),
+                    isCancelled = sObj.optBoolean("isCancelled", false),
+                    note = sObj.optStringOrEmpty("note"),
+                    updatedAt = sObj.optLong("updatedAt", 0L)
+                )
+            )
+        }
+
+        val attendancePolicies = mutableListOf<AttendancePolicyEntity>()
+        val policyArray = root.arrayOrEmpty("attendancePolicies")
+        for (i in 0 until policyArray.length()) {
+            val pObj = policyArray.objectAt(i, "سیاست حضور و غیاب")
+            val courseId = pObj.optLong("courseId", 0L)
+            if (courseId !in courseIds) {
+                throw BackupFormatException("سیاست حضور و غیاب به درسی اشاره دارد که در پشتیبان نیست.")
+            }
+            attendancePolicies.add(
+                AttendancePolicyEntity(
+                    courseId = courseId,
+                    absenceLimit = pObj.optNullableInt("absenceLimit"),
+                    lateCountsAsPresent = pObj.optNullableBoolean("lateCountsAsPresent"),
+                    excusedCountsAsAbsence = pObj.optNullableBoolean("excusedCountsAsAbsence"),
+                    updatedAt = pObj.optLong("updatedAt", 0L)
                 )
             )
         }
@@ -701,6 +782,8 @@ object BackupCodec {
             documents = documents,
             passedCourses = passedCourses,
             attendanceRecords = attendanceRecords,
+            attendanceSessionStates = attendanceSessionStates,
+            attendancePolicies = attendancePolicies,
             academicTerms = academicTerms,
             plannerConstraints = plannerConstraints
         )
@@ -786,6 +869,16 @@ object BackupCodec {
     private fun JSONObject.optNullableLong(key: String): Long? {
         if (!has(key) || isNull(key)) return null
         return optLong(key, 0L)
+    }
+
+    private fun JSONObject.optNullableInt(key: String): Int? {
+        if (!has(key) || isNull(key)) return null
+        return optInt(key, 0)
+    }
+
+    private fun JSONObject.optNullableBoolean(key: String): Boolean? {
+        if (!has(key) || isNull(key)) return null
+        return optBoolean(key, false)
     }
 
     private fun JSONObject.arrayOrEmpty(key: String): JSONArray {

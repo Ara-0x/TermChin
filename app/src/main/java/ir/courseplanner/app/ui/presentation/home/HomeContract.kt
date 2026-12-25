@@ -1,6 +1,7 @@
 package ir.courseplanner.app.ui.presentation.home
 
 import ir.courseplanner.app.data.model.AttendanceRecord
+import ir.courseplanner.app.data.model.AttendanceSessionOverride
 import ir.courseplanner.app.data.model.AttendanceStats
 import ir.courseplanner.app.data.model.AttendanceStatus
 import ir.courseplanner.app.data.model.Conflict
@@ -8,6 +9,7 @@ import ir.courseplanner.app.data.model.DocumentWithCourse
 import ir.courseplanner.app.data.model.PassedCourse
 import ir.courseplanner.app.data.model.SectionWithDetails
 import ir.courseplanner.app.data.preferences.UserPreferences
+import ir.courseplanner.app.engine.AttendanceOverview
 import ir.courseplanner.app.engine.ScheduleMetrics
 import ir.courseplanner.app.ui.AppDestination
 import ir.courseplanner.app.ui.mvi.UiEvent
@@ -30,6 +32,10 @@ data class HomeUiState(
     val tick: Long = 0L,
     val attendanceRecords: List<AttendanceRecord> = emptyList(),
     val attendanceByCourse: Map<Long, AttendanceStats> = emptyMap(),
+    /** Derived hybrid attendance overview (sessions, limits, pending); null until loaded. */
+    val attendanceOverview: AttendanceOverview? = null,
+    /** Cancelled-session marks + session notes for the attendance sheet. */
+    val attendanceSessionOverrides: List<AttendanceSessionOverride> = emptyList(),
     val passedCourses: List<PassedCourse> = emptyList(),
     val currentTermCourseCount: Int = 0,
 ) : UiState {
@@ -71,4 +77,13 @@ sealed interface HomeEvent : UiEvent {
     ) : HomeEvent
 
     data class DeleteAttendance(val id: Long) : HomeEvent
+
+    data class SetSessionCancelled(
+        val sectionId: Long,
+        val dateEpochDay: Long,
+        val startTime: String,
+        val endTime: String,
+        val cancelled: Boolean,
+        val note: String? = null,
+    ) : HomeEvent
 }

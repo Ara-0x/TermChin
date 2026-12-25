@@ -1,6 +1,8 @@
 package ir.courseplanner.app.ui.presentation.schedule
 
+import ir.courseplanner.app.data.model.AttendancePolicyEntity
 import ir.courseplanner.app.data.model.AttendanceRecord
+import ir.courseplanner.app.data.model.AttendanceSessionOverride
 import ir.courseplanner.app.data.model.AttendanceStatus
 import ir.courseplanner.app.data.model.CourseWithSections
 import ir.courseplanner.app.data.preferences.UserPreferences
@@ -21,6 +23,8 @@ data class ScheduleUiState(
     val coursesWithSections: List<CourseWithSections> = emptyList(),
     val preferences: UserPreferences = UserPreferences(),
     val attendanceRecords: List<AttendanceRecord> = emptyList(),
+    val attendanceSessionOverrides: List<AttendanceSessionOverride> = emptyList(),
+    val attendancePolicies: List<AttendancePolicyEntity> = emptyList(),
 ) : UiState
 
 /** Every intent the schedule builder can send upward. */
@@ -63,4 +67,13 @@ sealed interface ScheduleEvent : UiEvent {
     ) : ScheduleEvent
 
     data class DeleteAttendance(val id: Long) : ScheduleEvent
+
+    data class SetSessionCancelled(
+        val sectionId: Long,
+        val dateEpochDay: Long,
+        val startTime: String,
+        val endTime: String,
+        val cancelled: Boolean,
+        val note: String? = null,
+    ) : ScheduleEvent
 }

@@ -4,6 +4,49 @@ Notable changes to TermChin (Course Planner), newest first.
 Versions are written as `versionName (versionCode)` exactly as they appear in
 `app/build.gradle.kts` — the single source of truth also checked by CI.
 
+## [Unreleased] — Hybrid attendance management system
+
+Attendance becomes a hybrid system: sessions are derived from the weekly
+timetable for the configured 16-week semester, while attendance decisions are
+recorded manually (including retroactively) and kept separate from sessions.
+Unrecorded past sessions are never treated as absences, and future/cancelled
+sessions never enter statistics or percentages.
+
+- **Pure attendance engine** (`engine/AttendanceEngine.kt`): generation,
+  deduplicated occurrence ids, per-course/overall stats, percentage (recorded
+  decisions only), absence limits (`NOT_CONFIGURED`/`SAFE`/`NEAR`/`REACHED`/
+  `EXCEEDED`), analytics, simulation and reminder planning, all unit-tested
+  (scenarios A–H, policies, limits, simulator isolation, cancelled/future
+  exclusion, legacy timetable history).
+- **Schema v8** (`MIGRATION_7_8`, exported `8.json`): `createdAt` on
+  `attendance_records`, plus `attendance_session_states` (cancelled sessions /
+  notes) and `attendance_policies` (optional per-course overrides; null fields
+  inherit the global `absenceLimit`, 0 = not set). Backup/restore and selective
+  clear include the new tables; older archives remain compatible.
+- **Attendance screen redesign**: overall attendance ring with full counters,
+  reminders, today's quick actions, «جلسات ثبت‌نشده» backlog with direct
+  recording, status distribution chart, course cards, absence simulator,
+  collapsible analytics, per-course detail with summary, Jalali monthly
+  calendar and editable chronological history, and a course policy editor
+  sheet. All states (loading/empty/error/no pending/unconfigured semester/no
+  limit) are covered.
+- **Retroactive recording**: shared `AttendanceSheet` lets any past session be
+  recorded or edited weeks later with an optional note, shows record
+  creation/edit timestamps separately from the session date, and allows
+  cancelling/restoring a session; cancelling removes its record so it cannot
+  count as an absence.
+- **Home summary** shows overall percentage, pending notice and per-course
+  limit/pending info when the overview is available, preserving legacy
+  behavior.
+- **Tests & visual baselines** (`AttendanceEngineTest`, `AttendanceScreenTest`,
+  `AttendanceRepositoryTest`, `BackupCodecTest`, `AttendanceDesignScreenshotTest`
+  and `AppScreensScreenshotTest` attendance light/dark): scenarios A–H,
+  policy/limit rules, simulator isolation, retroactive edits, cancellation,
+  backup restore and deterministic light/dark screenshots of the dashboard,
+  course detail/calendar, simulator, analytics and Home summary.
+
+Baseline: **69 suites / 511 tests, 0 failures**.
+
 ## [Unreleased] — Aurora design system & UDF/MVI presentation refactor
 
 A visual and architectural refresh with no schema, backup, import/export,

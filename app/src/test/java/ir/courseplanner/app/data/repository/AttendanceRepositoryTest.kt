@@ -175,4 +175,147 @@ class AttendanceRepositoryTest {
         )
         assertEquals(0, db.attendanceDao().getAttendanceCount())
     }
+
+    @Test
+    fun `editing a record keeps its original createdAt and updates updatedAt`() = runBlocking {
+        val (_, sectionId) = createCourse()
+        val day = 20_004L
+        repository.markAttendance(
+            sectionId = sectionId,
+            dateEpochDay = day,
+            startTime = "08:00",
+            endTime = "10:00",
+            status = AttendanceStatus.ABSENT,
+            note = "اول"
+        )
+        val first = db.attendanceDao().getAttendanceForOccurrence(sectionId, day, "08:00")!!
+        assertTrue(first.createdAt > 0L)
+        assertEquals(first.createdAt, first.updatedAt)
+
+        Thread.sleep(5)
+        repository.markAttendance(
+            sectionId = sectionId,
+            dateEpochDay = day,
+            startTime = "08:00",
+            endTime = "10:00",
+            status = AttendanceStatus.PRESENT,
+            note = "ویرایش"
+        )
+        val second = db.attendanceDao().getAttendanceForOccurrence(sectionId, day, "08:00")!!
+        assertEquals(1, db.attendanceDao().getAttendanceCount())
+        assertEquals(first.id, second.id)
+        assertEquals(first.createdAt, second.createdAt)
+        assertTrue(second.updatedAt >= first.updatedAt)
+        assertEquals(AttendanceStatus.PRESENT, second.status)
+        assertEquals("ویرایش", second.note)
+    }
+
+    @Test
+    fun `cancelling a session removes its record and stores an override`() = runBlocking {
+        val (_, sectionId) = createCourse()
+        val day = 20_005L
+        repository.markAttendance(
+            sectionId = sectionId,
+            dateEpochDay = day,
+            startTime = "08:00",
+            endTime = "10:00",
+            status = AttendanceStatus.ABSENT
+        )
+        assertTrue(
+            repository.setSessionCancelled(
+                sectionId = sectionId,
+                dateEpochDay = day,
+                startTime = "08:00",
+                endTime = "10:00",
+                cancelled = true,
+                note = "تعطیل"
+            )
+        )
+        assertEquals(0, db.attendanceDao().getAttendanceCount())
+        val state = db.attendanceSessionDao().getSessionState(sectionId, day, "08:00")!!
+        assertTrue(state.isCancelled)
+        assertEquals("تعطیل", state.note)
+
+        // Re-activating drops the override so the session becomes Not Recorded.
+        assertTrue(
+            repository.setSessionCancelled(
+                sectionId = sectionId,
+                dateEpochDay = day,
+                startTime = "08:00",
+                endTime = "10:00",
+                cancelled = false,
+                note = ""
+            )
+        )
+        assertEquals(0, db.attendanceDao().getAttendanceCount())
+        assertEquals(null, db.attendanceSessionDao().getSessionState(sectionId, day, "08:00"))
+    }
+
+    @Test
+    fun `deleting the group cascades session overrides`() = runBlocking {
+        val (_, sectionId) = createCourse()
+        repository.setSessionCancelled(
+            sectionId = sectionId,
+            dateEpochDay = 20_006L,
+            startTime = "08:00",
+            endTime = "10:00",
+            cancelled = true
+        )
+        assertEquals(1, db.attendanceSessionDao().getAllSessionStatesOnce().size)
+        repository.deleteSection(sectionId)
+        assertEquals(0, db.attendanceSessionDao().getAllSessionStatesOnce().size)
+    }
+
+    @Test
+    fun `per-course attendance policy is saved inherited and cleared`() = runBlocking {
+        val (courseId, _) = createCourse()
+        repository.setCourseAttendancePolicy(
+            courseId = courseId,
+            absenceLimit = 5,
+            lateCountsAsPresent = false,
+            excusedCountsAsAbsence = true
+        )
+        val saved = db.attendancePolicyDao().getPolicy(courseId)!!
+        assertEquals(5, saved.absenceLimit)
+        assertEquals(false, saved.lateCountsAsPresent)
+        assertEquals(true, saved.excusedCountsAsAbsence)
+
+        repository.setCourseAttendancePolicy(
+            courseId = courseId,
+            absenceLimit = null,
+            lateCountsAsPresent = null,
+            excusedCountsAsAbsence = null
+        )
+        assertEquals(null, db.attendancePolicyDao().getPolicy(courseId))
+    }
+
+    @Test
+    fun `snapshot and restore keep session overrides and attendance policies`() = runBlocking {
+        val (courseId, sectionId) = createCourse()
+        repository.setSessionCancelled(
+            sectionId = sectionId,
+            dateEpochDay = 20_007L,
+            startTime = "08:00",
+            endTime = "10:00",
+            cancelled = true,
+            note = "سفر"
+        )
+        repository.setCourseAttendancePolicy(
+            courseId = courseId,
+            absenceLimit = 4,
+            lateCountsAsPresent = true,
+            excusedCountsAsAbsence = false
+        )
+        val snapshot = repository.snapshotBackupData()
+        assertEquals(1, snapshot.attendanceSessionStates.size)
+        assertEquals(1, snapshot.attendancePolicies.size)
+
+        repository.restoreBackup(snapshot)
+        val states = db.attendanceSessionDao().getAllSessionStatesOnce()
+        val policies = db.attendancePolicyDao().getAllPoliciesOnce()
+        assertEquals(1, states.size)
+        assertEquals("سفر", states.single().note)
+        assertEquals(1, policies.size)
+        assertEquals(4, policies.single().absenceLimit)
+    }
 }

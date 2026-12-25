@@ -1,7 +1,9 @@
 package ir.courseplanner.app.data.backup
 
 import ir.courseplanner.app.data.model.AcademicTermWithCourses
+import ir.courseplanner.app.data.model.AttendancePolicyEntity
 import ir.courseplanner.app.data.model.AttendanceRecord
+import ir.courseplanner.app.data.model.AttendanceSessionOverride
 import ir.courseplanner.app.data.model.CourseDocument
 import ir.courseplanner.app.data.model.CourseWithSections
 import ir.courseplanner.app.data.model.PassedCourse
@@ -22,6 +24,10 @@ data class BackupData(
     val documents: List<CourseDocument> = emptyList(),
     val passedCourses: List<PassedCourse> = emptyList(),
     val attendanceRecords: List<AttendanceRecord> = emptyList(),
+    /** Cancelled-session marks and session notes (optional in older archives). */
+    val attendanceSessionStates: List<AttendanceSessionOverride> = emptyList(),
+    /** Optional per-course attendance policy overrides (optional in older archives). */
+    val attendancePolicies: List<AttendancePolicyEntity> = emptyList(),
     val academicTerms: List<AcademicTermWithCourses> = emptyList(),
     val plannerConstraints: PlannerConstraints = PlannerConstraints.EMPTY
 )

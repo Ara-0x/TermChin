@@ -7,7 +7,9 @@ import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import ir.courseplanner.app.data.model.AttendancePolicyEntity
 import ir.courseplanner.app.data.model.AttendanceRecord
+import ir.courseplanner.app.data.model.AttendanceSessionOverride
 import ir.courseplanner.app.data.model.AcademicTerm
 import ir.courseplanner.app.data.model.ArchivedClassSession
 import ir.courseplanner.app.data.model.ArchivedCourse
@@ -18,7 +20,7 @@ import ir.courseplanner.app.data.model.CourseSection
 import ir.courseplanner.app.data.model.PassedCourse
 
 /** Single source of truth for the Room schema version (used by backup manifests too). */
-const val APP_DATABASE_VERSION = 7
+const val APP_DATABASE_VERSION = 8
 
 @Database(
     entities = [
@@ -28,6 +30,8 @@ const val APP_DATABASE_VERSION = 7
         CourseDocument::class,
         PassedCourse::class,
         AttendanceRecord::class,
+        AttendanceSessionOverride::class,
+        AttendancePolicyEntity::class,
         AcademicTerm::class,
         ArchivedCourse::class,
         ArchivedClassSession::class,
@@ -42,6 +46,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun documentDao(): CourseDocumentDao
     abstract fun passedCourseDao(): PassedCourseDao
     abstract fun attendanceDao(): AttendanceDao
+    abstract fun attendanceSessionDao(): AttendanceSessionDao
+    abstract fun attendancePolicyDao(): AttendancePolicyDao
     abstract fun academicTermDao(): AcademicTermDao
     abstract fun plannerConstraintDao(): PlannerConstraintDao
 
@@ -199,7 +205,70 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
-        val ALL_MIGRATIONS = arrayOf(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+        /**
+         * v8 upgrades attendance into a hybrid system:
+         * - `attendance_records.createdAt` keeps the first-recorded time separate
+         *   from the session date and from `updatedAt`.
+         * - `attendance_session_states` stores only deviations (cancelled session
+         *   or note) since sessions are derived from the weekly timetable.
+         * - `attendance_policies` holds optional per-course overrides; missing
+         *   rows inherit the existing global absence limit.
+         *
+         * Purely additive (one nullable/defaulted column + two new tables), so
+         * every existing attendance record, course and archive is preserved.
+         */
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `attendance_records` ADD COLUMN `createdAt` INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `attendance_session_states` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`sectionId` INTEGER NOT NULL, " +
+                        "`dateEpochDay` INTEGER NOT NULL, " +
+                        "`startTime` TEXT NOT NULL, " +
+                        "`endTime` TEXT NOT NULL, " +
+                        "`isCancelled` INTEGER NOT NULL, " +
+                        "`note` TEXT NOT NULL, " +
+                        "`updatedAt` INTEGER NOT NULL, " +
+                        "FOREIGN KEY(`sectionId`) REFERENCES `course_sections`(`id`) " +
+                        "ON UPDATE NO ACTION ON DELETE CASCADE )"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_attendance_session_states_sectionId` " +
+                        "ON `attendance_session_states` (`sectionId`)"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS " +
+                        "`index_attendance_session_states_sectionId_dateEpochDay_startTime` " +
+                        "ON `attendance_session_states` (`sectionId`, `dateEpochDay`, `startTime`)"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `attendance_policies` (" +
+                        "`courseId` INTEGER NOT NULL, " +
+                        "`absenceLimit` INTEGER, " +
+                        "`lateCountsAsPresent` INTEGER, " +
+                        "`excusedCountsAsAbsence` INTEGER, " +
+                        "`updatedAt` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`courseId`), " +
+                        "FOREIGN KEY(`courseId`) REFERENCES `courses`(`id`) " +
+                        "ON UPDATE NO ACTION ON DELETE CASCADE )"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_attendance_policies_courseId` " +
+                        "ON `attendance_policies` (`courseId`)"
+                )
+            }
+        }
+
+        val ALL_MIGRATIONS = arrayOf(
+            MIGRATION_3_4,
+            MIGRATION_4_5,
+            MIGRATION_5_6,
+            MIGRATION_6_7,
+            MIGRATION_7_8
+        )
 
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {

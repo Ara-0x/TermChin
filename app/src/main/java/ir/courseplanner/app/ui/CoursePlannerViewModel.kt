@@ -16,7 +16,9 @@ import ir.courseplanner.app.data.importer.MhtHtmlExtractor
 import ir.courseplanner.app.data.importer.PooyaHtmlParser
 import ir.courseplanner.app.data.local.APP_DATABASE_VERSION
 import ir.courseplanner.app.data.model.AcademicTermWithCourses
+import ir.courseplanner.app.data.model.AttendancePolicyEntity
 import ir.courseplanner.app.data.model.AttendanceRecord
+import ir.courseplanner.app.data.model.AttendanceSessionOverride
 import ir.courseplanner.app.data.model.AttendanceStats
 import ir.courseplanner.app.data.model.AttendanceStatus
 import ir.courseplanner.app.data.model.ClassSession
@@ -40,6 +42,8 @@ import ir.courseplanner.app.data.preferences.ThemeMode
 import ir.courseplanner.app.data.preferences.TimetableDensity
 import ir.courseplanner.app.data.preferences.UserPreferences
 import ir.courseplanner.app.data.repository.CourseRepository
+import ir.courseplanner.app.engine.AttendanceEngine
+import ir.courseplanner.app.engine.AttendanceOverview
 import ir.courseplanner.app.engine.BlockedSlot
 import ir.courseplanner.app.engine.CourseConstraintRemoval
 import ir.courseplanner.app.engine.CourseSuggestionRanker
@@ -81,6 +85,7 @@ import ir.courseplanner.app.update.UpdateChecker
 import ir.courseplanner.app.update.UpdateDownloadState
 import ir.courseplanner.app.update.UpdateFailure
 import ir.courseplanner.app.update.UpdatePromptGate
+import ir.courseplanner.app.util.EpochTime
 import ir.courseplanner.app.util.JalaliDate
 import ir.courseplanner.app.widget.ScheduleWidgetUpdater
 import kotlinx.coroutines.CancellationException
@@ -557,6 +562,16 @@ class CoursePlannerViewModel @Inject constructor(
 
     val attendanceRecords: StateFlow<List<AttendanceRecord>> = repository.attendanceRecords
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** Cancelled-session marks and session notes; sessions themselves stay virtual. */
+    val attendanceSessionStates: StateFlow<List<AttendanceSessionOverride>> =
+        repository.attendanceSessionStates
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** Optional per-course attendance policy overrides (null fields inherit settings). */
+    val attendancePolicies: StateFlow<List<AttendancePolicyEntity>> =
+        repository.attendancePolicies
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     /** Per-group aggregate for the attendance sheet/summary. */
     val attendanceBySection: StateFlow<Map<Long, AttendanceStats>> = attendanceRecords
@@ -1248,6 +1263,54 @@ class CoursePlannerViewModel @Inject constructor(
         launchDbWrite(onErrorMessage = { "حذف سابقهٔ حضور ناموفق بود." }) {
             repository.deleteAttendance(id)
             showInfo("سابقهٔ حضور حذف شد.")
+        }
+    }
+
+    /**
+     * Cancels / re-activates one generated session. Cancelling removes any
+     * attendance record for that occurrence so a cancelled class can never be
+     * counted as an absence; the confirmation is a single quiet snackbar.
+     */
+    fun setSessionCancelled(
+        sectionId: Long,
+        dateEpochDay: Long,
+        startTime: String,
+        endTime: String,
+        cancelled: Boolean,
+        note: String? = null
+    ) {
+        launchDbWrite(onErrorMessage = { "تغییر وضعیت جلسه ناموفق بود." }) {
+            val saved = repository.setSessionCancelled(
+                sectionId = sectionId,
+                dateEpochDay = dateEpochDay,
+                startTime = startTime,
+                endTime = endTime,
+                cancelled = cancelled,
+                note = note
+            )
+            if (saved) {
+                if (cancelled) showInfo("جلسه لغو شد و از آمار حضور و غیاب کنار گذاشته شد.")
+                else showInfo("جلسه دوباره فعال شد.")
+            } else {
+                showError("گروه این جلسه پیدا نشد؛ ممکن است حذف شده باشد.")
+            }
+        }
+    }
+
+    fun setCourseAttendancePolicy(
+        courseId: Long,
+        absenceLimit: Int?,
+        lateCountsAsPresent: Boolean?,
+        excusedCountsAsAbsence: Boolean?
+    ) {
+        launchDbWrite(onErrorMessage = { "ذخیرهٔ سیاست حضور و غیاب ناموفق بود." }) {
+            repository.setCourseAttendancePolicy(
+                courseId = courseId,
+                absenceLimit = absenceLimit,
+                lateCountsAsPresent = lateCountsAsPresent,
+                excusedCountsAsAbsence = excusedCountsAsAbsence
+            )
+            showInfo("سیاست حضور و غیاب این درس ذخیره شد.")
         }
     }
 
@@ -2462,6 +2525,69 @@ class CoursePlannerViewModel @Inject constructor(
     // UDF / MVI presentation layer
     // ---------------------------------------------------------------------
 
+    private data class AttendanceDataSource(
+        val sections: List<SectionWithDetails>,
+        val records: List<AttendanceRecord>,
+        val overrides: List<AttendanceSessionOverride>,
+        val policies: List<AttendancePolicyEntity>,
+        val preferences: UserPreferences,
+    )
+
+    private val attendanceDataSource = combine(
+        enrolledSections,
+        attendanceRecords,
+        attendanceSessionStates,
+        attendancePolicies,
+        userPreferences,
+    ) { sections, records, overrides, policies, preferences ->
+        AttendanceDataSource(sections, records, overrides, policies, preferences)
+    }
+
+    private val attendanceClock = dashboardTick.map { millis ->
+        val clock = EpochTime.clockAt(millis)
+        clock.epochDay to clock.minutesOfDay
+    }
+
+    /** Shared derived hybrid-attendance overview used by Home and the Attendance screen. */
+    val attendanceOverview: StateFlow<AttendanceOverview?> = combine(
+        attendanceDataSource,
+        attendanceClock,
+    ) { data, (todayEpochDay, nowMinutes) ->
+        AttendanceEngine.buildOverview(
+            sections = data.sections,
+            records = data.records,
+            overrides = data.overrides,
+            policyEntities = data.policies,
+            preferences = data.preferences,
+            todayEpochDay = todayEpochDay,
+            nowMinutes = nowMinutes,
+        )
+    }.flowOn(Dispatchers.Default).stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        null,
+    )
+
+    val attendanceUiState: StateFlow<AttendanceUiState> = combine(
+        attendanceDataSource,
+        attendanceClock,
+    ) { data, (todayEpochDay, nowMinutes) ->
+        AttendanceUiState(
+            enrolledSections = data.sections,
+            attendanceRecords = data.records,
+            sessionOverrides = data.overrides,
+            policyOverrides = data.policies,
+            preferences = data.preferences,
+            todayEpochDay = todayEpochDay,
+            nowMinutes = nowMinutes,
+            hasLoaded = true,
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        AttendanceUiState(),
+    )
+
     private data class HomeCoreSlice(
         val preferences: UserPreferences,
         val enrolledSections: List<SectionWithDetails>,
@@ -2475,6 +2601,7 @@ class CoursePlannerViewModel @Inject constructor(
         val tick: Long,
         val attendanceRecords: List<AttendanceRecord>,
         val attendanceByCourse: Map<Long, AttendanceStats>,
+        val sessionOverrides: List<AttendanceSessionOverride>,
     )
 
     private data class HomeRecordSlice(
@@ -2497,8 +2624,9 @@ class CoursePlannerViewModel @Inject constructor(
         dashboardTick,
         attendanceRecords,
         attendanceByCourse,
-    ) { documents, tick, records, byCourse ->
-        HomeActivitySlice(documents, tick, records, byCourse)
+        attendanceSessionStates,
+    ) { documents, tick, records, byCourse, overrides ->
+        HomeActivitySlice(documents, tick, records, byCourse, overrides)
     }
 
     private val homeRecordFlow = combine(
@@ -2515,7 +2643,8 @@ class CoursePlannerViewModel @Inject constructor(
         homeCoreFlow,
         homeActivityFlow,
         homeRecordFlow,
-    ) { core, activity, records ->
+        attendanceOverview,
+    ) { core, activity, records, overview ->
         HomeUiState(
             preferences = core.preferences,
             enrolledSections = core.enrolledSections,
@@ -2526,6 +2655,8 @@ class CoursePlannerViewModel @Inject constructor(
             tick = activity.tick,
             attendanceRecords = activity.attendanceRecords,
             attendanceByCourse = activity.attendanceByCourse,
+            attendanceOverview = overview,
+            attendanceSessionOverrides = activity.sessionOverrides,
             passedCourses = records.passedCourses,
             currentTermCourseCount = records.currentTermCourseCount,
         )
@@ -2554,6 +2685,14 @@ class CoursePlannerViewModel @Inject constructor(
                 startTime = event.startTime,
             )
             is HomeEvent.DeleteAttendance -> deleteAttendance(event.id)
+            is HomeEvent.SetSessionCancelled -> setSessionCancelled(
+                sectionId = event.sectionId,
+                dateEpochDay = event.dateEpochDay,
+                startTime = event.startTime,
+                endTime = event.endTime,
+                cancelled = event.cancelled,
+                note = event.note,
+            )
         }
     }
 
@@ -2671,22 +2810,6 @@ class CoursePlannerViewModel @Inject constructor(
         }
     }
 
-    val attendanceUiState: StateFlow<AttendanceUiState> = combine(
-        enrolledSections,
-        attendanceRecords,
-        userPreferences,
-    ) { sections, records, preferences ->
-        AttendanceUiState(
-            enrolledSections = sections,
-            attendanceRecords = records,
-            preferences = preferences,
-        )
-    }.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(5000),
-        AttendanceUiState(),
-    )
-
     fun onAttendanceEvent(event: AttendanceEvent) {
         when (event) {
             is AttendanceEvent.Navigate -> navigateTo(event.destination)
@@ -2704,6 +2827,20 @@ class CoursePlannerViewModel @Inject constructor(
                 startTime = event.startTime,
             )
             is AttendanceEvent.DeleteAttendance -> deleteAttendance(event.id)
+            is AttendanceEvent.SetSessionCancelled -> setSessionCancelled(
+                sectionId = event.sectionId,
+                dateEpochDay = event.dateEpochDay,
+                startTime = event.startTime,
+                endTime = event.endTime,
+                cancelled = event.cancelled,
+                note = event.note,
+            )
+            is AttendanceEvent.SetCoursePolicy -> setCourseAttendancePolicy(
+                courseId = event.courseId,
+                absenceLimit = event.absenceLimit,
+                lateCountsAsPresent = event.lateCountsAsPresent,
+                excusedCountsAsAbsence = event.excusedCountsAsAbsence,
+            )
         }
     }
 
@@ -2781,6 +2918,8 @@ class CoursePlannerViewModel @Inject constructor(
     private data class ScheduleContextSlice(
         val preferences: UserPreferences,
         val attendanceRecords: List<AttendanceRecord>,
+        val sessionOverrides: List<AttendanceSessionOverride>,
+        val policies: List<AttendancePolicyEntity>,
     )
 
     private val scheduleCoreFlow = combine(
@@ -2796,8 +2935,10 @@ class CoursePlannerViewModel @Inject constructor(
     private val scheduleContextFlow = combine(
         userPreferences,
         attendanceRecords,
-    ) { preferences, records ->
-        ScheduleContextSlice(preferences, records)
+        attendanceSessionStates,
+        attendancePolicies,
+    ) { preferences, records, overrides, policies ->
+        ScheduleContextSlice(preferences, records, overrides, policies)
     }
 
     val scheduleUiState: StateFlow<ScheduleUiState> = combine(
@@ -2812,6 +2953,8 @@ class CoursePlannerViewModel @Inject constructor(
             coursesWithSections = core.coursesWithSections,
             preferences = context.preferences,
             attendanceRecords = context.attendanceRecords,
+            attendanceSessionOverrides = context.sessionOverrides,
+            attendancePolicies = context.policies,
         )
     }.stateIn(
         viewModelScope,
@@ -2852,6 +2995,14 @@ class CoursePlannerViewModel @Inject constructor(
                 startTime = event.startTime,
             )
             is ScheduleEvent.DeleteAttendance -> deleteAttendance(event.id)
+            is ScheduleEvent.SetSessionCancelled -> setSessionCancelled(
+                sectionId = event.sectionId,
+                dateEpochDay = event.dateEpochDay,
+                startTime = event.startTime,
+                endTime = event.endTime,
+                cancelled = event.cancelled,
+                note = event.note,
+            )
         }
     }
 

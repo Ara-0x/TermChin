@@ -7,6 +7,8 @@ import ir.courseplanner.app.data.importer.ImportItem
 import ir.courseplanner.app.data.local.AcademicTermDao
 import ir.courseplanner.app.data.local.AppDatabase
 import ir.courseplanner.app.data.local.AttendanceDao
+import ir.courseplanner.app.data.local.AttendancePolicyDao
+import ir.courseplanner.app.data.local.AttendanceSessionDao
 import ir.courseplanner.app.data.local.CourseDao
 import ir.courseplanner.app.data.local.CourseDocumentDao
 import ir.courseplanner.app.data.local.PassedCourseDao
@@ -17,7 +19,9 @@ import ir.courseplanner.app.data.model.AcademicTerm
 import ir.courseplanner.app.data.model.AcademicTermWithCourses
 import ir.courseplanner.app.data.model.ArchivedClassSession
 import ir.courseplanner.app.data.model.ArchivedCourse
+import ir.courseplanner.app.data.model.AttendancePolicyEntity
 import ir.courseplanner.app.data.model.AttendanceRecord
+import ir.courseplanner.app.data.model.AttendanceSessionOverride
 import ir.courseplanner.app.data.model.AttendanceStats
 import ir.courseplanner.app.data.model.AttendanceStatus
 import ir.courseplanner.app.data.model.ClassSession
@@ -46,7 +50,9 @@ class CourseRepository(
     private val passedCourseDao: PassedCourseDao,
     private val attendanceDao: AttendanceDao,
     private val academicTermDao: AcademicTermDao = db.academicTermDao(),
-    private val plannerConstraintDao: PlannerConstraintDao = db.plannerConstraintDao()
+    private val plannerConstraintDao: PlannerConstraintDao = db.plannerConstraintDao(),
+    private val attendanceSessionDao: AttendanceSessionDao = db.attendanceSessionDao(),
+    private val attendancePolicyDao: AttendancePolicyDao = db.attendancePolicyDao()
 ) {
     val allCourses: Flow<List<Course>> = courseDao.getAllCourses()
     val coursesWithSections: Flow<List<CourseWithSections>> = courseDao.getCoursesWithSections()
@@ -56,6 +62,10 @@ class CourseRepository(
     val allDocuments: Flow<List<CourseDocument>> = documentDao.getAllDocuments()
     val passedCourses: Flow<List<PassedCourse>> = passedCourseDao.getAllPassedCourses()
     val attendanceRecords: Flow<List<AttendanceRecord>> = attendanceDao.getAllAttendance()
+    val attendanceSessionStates: Flow<List<AttendanceSessionOverride>> =
+        attendanceSessionDao.getAllSessionStates()
+    val attendancePolicies: Flow<List<AttendancePolicyEntity>> =
+        attendancePolicyDao.getAllPolicies()
     val academicTerms: Flow<List<AcademicTermWithCourses>> = academicTermDao.getAllTerms()
 
     /** Persisted planner constraints, or empty defaults for a fresh plan. */
@@ -582,6 +592,10 @@ class CourseRepository(
     ): Boolean = db.withTransaction {
         if (sectionDao.getSectionById(sectionId) == null) return@withTransaction false
         val existing = attendanceDao.getAttendanceForOccurrence(sectionId, dateEpochDay, startTime)
+        val now = System.currentTimeMillis()
+        // One logical record per (section, day, start time): re-marking updates
+        // the existing row and keeps its original createdAt timestamp.
+        val created = existing?.createdAt?.takeIf { it > 0L } ?: now
         attendanceDao.upsertAttendance(
             AttendanceRecord(
                 id = existing?.id ?: 0,
@@ -591,7 +605,8 @@ class CourseRepository(
                 endTime = endTime,
                 status = status,
                 note = note.trim(),
-                updatedAt = System.currentTimeMillis()
+                updatedAt = now,
+                createdAt = created
             )
         )
         true
@@ -603,6 +618,74 @@ class CourseRepository(
 
     suspend fun deleteAttendance(id: Long) {
         attendanceDao.deleteAttendanceById(id)
+    }
+
+    /**
+     * Cancels or re-activates one generated session without touching the
+     * timetable. Cancelling removes any attendance record for that occurrence
+     * and stores a cancelled override; re-activating removes the override when
+     * it carries no note so the session returns to "not recorded".
+     */
+    suspend fun setSessionCancelled(
+        sectionId: Long,
+        dateEpochDay: Long,
+        startTime: String,
+        endTime: String,
+        cancelled: Boolean,
+        note: String? = null
+    ): Boolean = db.withTransaction {
+        if (sectionDao.getSectionById(sectionId) == null) return@withTransaction false
+        val existing = attendanceSessionDao.getSessionState(sectionId, dateEpochDay, startTime)
+        val now = System.currentTimeMillis()
+        val resolvedEnd = endTime.ifBlank { existing?.endTime.orEmpty() }
+        val resolvedNote = (note ?: existing?.note ?: "").trim()
+        if (cancelled) {
+            attendanceDao.deleteAttendanceForOccurrence(sectionId, dateEpochDay, startTime)
+        }
+        if (!cancelled && resolvedNote.isEmpty()) {
+            attendanceSessionDao.deleteSessionState(sectionId, dateEpochDay, startTime)
+        } else {
+            attendanceSessionDao.upsertSessionState(
+                AttendanceSessionOverride(
+                    id = existing?.id ?: 0,
+                    sectionId = sectionId,
+                    dateEpochDay = dateEpochDay,
+                    startTime = startTime,
+                    endTime = resolvedEnd,
+                    isCancelled = cancelled,
+                    note = resolvedNote,
+                    updatedAt = now
+                )
+            )
+        }
+        true
+    }
+
+    /**
+     * Saves an optional per-course policy override. Null keeps the inherited
+     * global settings; the row is deleted when every field is null.
+     */
+    suspend fun setCourseAttendancePolicy(
+        courseId: Long,
+        absenceLimit: Int?,
+        lateCountsAsPresent: Boolean?,
+        excusedCountsAsAbsence: Boolean?
+    ) {
+        if (courseDao.getCourseById(courseId) == null) return
+        val normalizedLimit = absenceLimit?.coerceIn(0, 20)
+        if (normalizedLimit == null && lateCountsAsPresent == null && excusedCountsAsAbsence == null) {
+            attendancePolicyDao.deletePolicy(courseId)
+        } else {
+            attendancePolicyDao.upsertPolicy(
+                AttendancePolicyEntity(
+                    courseId = courseId,
+                    absenceLimit = normalizedLimit,
+                    lateCountsAsPresent = lateCountsAsPresent,
+                    excusedCountsAsAbsence = excusedCountsAsAbsence,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+        }
     }
 
     // ---------------------------------------------------------------------
@@ -793,7 +876,11 @@ class CourseRepository(
             }
             if (selection.documents) documentDao.deleteAllDocuments()
             if (selection.passedCourses) passedCourseDao.deleteAllPassedCourses()
-            if (selection.attendance) attendanceDao.deleteAllAttendance()
+            if (selection.attendance) {
+                attendanceDao.deleteAllAttendance()
+                attendanceSessionDao.deleteAllSessionStates()
+                attendancePolicyDao.deleteAllPolicies()
+            }
         }
     }
 
@@ -811,6 +898,8 @@ class CourseRepository(
             documents = documentDao.getAllDocumentsOnce(),
             passedCourses = passedCourseDao.getAllPassedCoursesOnce(),
             attendanceRecords = attendanceDao.getAllAttendanceOnce(),
+            attendanceSessionStates = attendanceSessionDao.getAllSessionStatesOnce(),
+            attendancePolicies = attendancePolicyDao.getAllPoliciesOnce(),
             academicTerms = academicTermDao.getAllTermsOnce(),
             plannerConstraints = getPlannerConstraintsOnce()
         )
@@ -866,11 +955,27 @@ class CourseRepository(
                 )
             }
         }
+        for (state in data.attendanceSessionStates) {
+            if (state.sectionId !in sectionIds) {
+                throw BackupFormatException(
+                    "وضعیت جلسه به گروهی اشاره دارد که در پشتیبان نیست."
+                )
+            }
+        }
+        for (policy in data.attendancePolicies) {
+            if (policy.courseId !in courseIds) {
+                throw BackupFormatException(
+                    "سیاست حضور و غیاب به درسی اشاره دارد که در پشتیبان نیست."
+                )
+            }
+        }
 
         db.withTransaction {
             // Clear children before parents so foreign keys never block the wipe.
             documentDao.deleteAllDocuments()
             attendanceDao.deleteAllAttendance()
+            attendanceSessionDao.deleteAllSessionStates()
+            attendancePolicyDao.deleteAllPolicies()
             academicTermDao.deleteAllTerms()
             sectionDao.deleteAllSessions()
             sectionDao.deleteAllSections()
@@ -927,6 +1032,20 @@ class CourseRepository(
                 attendanceDao.upsertAttendance(
                     record.copy(id = 0, sectionId = newSectionId)
                 )
+            }
+
+            for (state in data.attendanceSessionStates) {
+                val newSectionId = sectionIdMap[state.sectionId]
+                    ?: throw BackupFormatException("ارجاع گروه در وضعیت جلسه نامعتبر است.")
+                attendanceSessionDao.upsertSessionState(
+                    state.copy(id = 0, sectionId = newSectionId)
+                )
+            }
+
+            for (policy in data.attendancePolicies) {
+                val newCourseId = courseIdMap[policy.courseId]
+                    ?: throw BackupFormatException("ارجاع درس در سیاست حضور و غیاب نامعتبر است.")
+                attendancePolicyDao.upsertPolicy(policy.copy(courseId = newCourseId))
             }
 
             for (termWithCourses in data.academicTerms) {

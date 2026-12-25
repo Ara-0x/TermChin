@@ -136,7 +136,7 @@ class HomeDesignScreenshotTest {
 
     @Test
     fun attendance_light() {
-        capture(dark = false, name = "design_attendance_light") {
+        capture(dark = false, name = "design_attendance_summary_light") {
             AttendanceSummaryCard(
                 enrolledSections = listOf(section()),
                 statsByCourse = mapOf(7L to AttendanceStats(absent = 2)),
