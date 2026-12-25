@@ -1,6 +1,7 @@
 package ir.courseplanner.app.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -41,6 +42,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,7 +63,9 @@ import ir.courseplanner.app.ui.CoursePlannerViewModel
 import ir.courseplanner.app.ui.components.AddCourseDialog
 import ir.courseplanner.app.ui.presentation.addcourse.AddCourseEvent
 import ir.courseplanner.app.ui.presentation.addcourse.AddCourseUiState
+import ir.courseplanner.app.ui.theme.AuroraCard
 import ir.courseplanner.app.ui.theme.AuroraSurface
+import ir.courseplanner.app.ui.theme.AuroraTone
 import ir.courseplanner.app.ui.theme.TermChinDesign
 import ir.courseplanner.app.util.JalaliDate
 
@@ -203,14 +208,14 @@ internal fun AddCourseDiscoveryContent(
         trailing = {
             AuroraSurface(
                 shape = TermChinDesign.PillShape,
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                color = MaterialTheme.colorScheme.primaryContainer,
+                border = null
             ) {
                 Text(
                     text = "${JalaliDate.toFaDigits(addableCount)} درس قابل افزودن",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                 )
             }
         }
@@ -261,8 +266,13 @@ internal fun AddCourseDiscoveryContent(
         },
         singleLine = true,
         colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = MaterialTheme.colorScheme.primary,
-            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            focusedContainerColor = MaterialTheme.colorScheme.surface,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+            focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
+            unfocusedBorderColor = Color.Transparent,
+            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+            cursorColor = MaterialTheme.colorScheme.primary
         ),
         shape = TermChinDesign.ControlShape
     )
@@ -337,7 +347,7 @@ private fun SectionHeader(title: String, subtitle: String) {
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
             color = MaterialTheme.colorScheme.onSurface
         )
         Text(
@@ -364,27 +374,24 @@ private fun SuggestionCard(
     val course = suggestion.course
     val best = suggestion.bestGroup
     val compatible = suggestion.status == SuggestionStatus.COMPATIBLE
-    // Neutral card, like every other row in the app: compatibility is stated
-    // by the chip below, not by tinting the whole surface.
-    AuroraSurface(
+    // Neutral glass card: compatibility is stated by the chip below, not by
+    // tinting the whole surface.
+    AuroraCard(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("discovery_card_${course.code}"),
         shape = TermChinDesign.CardShape,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-        )
+        tone = AuroraTone.Glass,
+        contentPadding = PaddingValues(16.dp)
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             // Name owns the full first line and may wrap to a second one.
             Text(
                 text = course.name,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -401,7 +408,7 @@ private fun SuggestionCard(
                         append("کد: ${JalaliDate.toFaDigits(course.code)}  •  ${JalaliDate.toFaDigits(course.credits)} واحد")
                         if (course.department.isNotBlank()) append("  •  ${course.department}")
                     },
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -419,6 +426,14 @@ private fun SuggestionCard(
             )
 
             // Computed reasons only — never a faked score.
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(TermChinDesign.RowShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
             suggestion.reasons.take(3).forEach { reason ->
                 Row(verticalAlignment = Alignment.Top) {
                     Icon(
@@ -447,6 +462,7 @@ private fun SuggestionCard(
                     )
                 }
             }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -455,25 +471,26 @@ private fun SuggestionCard(
             ) {
                 Button(
                     onClick = onAdd,
-                    shape = TermChinDesign.ControlShape,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    shape = TermChinDesign.PillShape,
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
                     modifier = Modifier
-                        .height(38.dp)
+                        .height(42.dp)
                         .testTag("discovery_add_${course.code}")
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("افزودن", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                    Text("افزودن", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
                 OutlinedButton(
                     onClick = onShowGroups,
-                    shape = TermChinDesign.ControlShape,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                    modifier = Modifier.height(38.dp)
+                    shape = TermChinDesign.PillShape,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
+                    modifier = Modifier.height(42.dp)
                 ) {
                     Icon(Icons.Default.Groups, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("گروه‌ها", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                    Text("گروه‌ها", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -502,15 +519,16 @@ private fun CompatibilityChip(status: SuggestionStatus) {
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     AuroraSurface(
-        shape = TermChinDesign.ChipShape,
-        color = container
+        shape = TermChinDesign.PillShape,
+        color = container,
+        border = null
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
             color = content,
             maxLines = 1,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
         )
     }
 }
@@ -531,6 +549,8 @@ private fun GroupPickerDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         title = {
             Text(
                 text = "گروه‌های «${suggestion.course.name}»",
@@ -577,12 +597,16 @@ private fun GroupRow(
     val section = group.section.section
     AuroraSurface(
         shape = TermChinDesign.RowShape,
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        color = if (group.verdict == GroupVerdict.COMPATIBLE) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+        },
+        border = null,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(10.dp),
+            modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Row(
@@ -644,9 +668,9 @@ private fun GroupRow(
             Button(
                 onClick = onEnroll,
                 enabled = enabled,
-                shape = TermChinDesign.ControlShape,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                modifier = Modifier.height(36.dp),
+                shape = TermChinDesign.PillShape,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                modifier = Modifier.height(40.dp),
                 colors = ButtonDefaults.buttonColors(
                     disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
                     disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
@@ -696,10 +720,16 @@ private fun GroupVerdictChip(verdict: GroupVerdict) {
  */
 @Composable
 private fun AddCourseEmptyState(onOpenSettings: () -> Unit) {
-    Column(
+    AuroraCard(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 32.dp),
+            .padding(vertical = 24.dp),
+        shape = TermChinDesign.CardShape,
+        tone = AuroraTone.Glass,
+        contentPadding = PaddingValues(24.dp)
+    ) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -722,21 +752,28 @@ private fun AddCourseEmptyState(onOpenSettings: () -> Unit) {
         Spacer(modifier = Modifier.height(4.dp))
         Button(
             onClick = onOpenSettings,
-            shape = TermChinDesign.RowShape,
+            shape = TermChinDesign.PillShape,
             modifier = Modifier.testTag("discovery_open_settings_button")
         ) {
-            Text("رفتن به تنظیمات و ورود اطلاعات")
+            Text("رفتن به تنظیمات و ورود اطلاعات", fontWeight = FontWeight.Bold)
         }
+    }
     }
 }
 
 /** Search matched nothing: keep the full list one tap away. */
 @Composable
 private fun AddCourseNoMatchState(onClearSearch: () -> Unit) {
-    Column(
+    AuroraCard(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 32.dp),
+            .padding(vertical = 24.dp),
+        shape = TermChinDesign.CardShape,
+        tone = AuroraTone.Glass,
+        contentPadding = PaddingValues(24.dp)
+    ) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -759,9 +796,10 @@ private fun AddCourseNoMatchState(onClearSearch: () -> Unit) {
         Spacer(modifier = Modifier.height(4.dp))
         OutlinedButton(
             onClick = onClearSearch,
-            shape = TermChinDesign.RowShape
+            shape = TermChinDesign.PillShape
         ) {
             Text("نمایش همه درس‌ها", fontWeight = FontWeight.Bold)
         }
+    }
     }
 }

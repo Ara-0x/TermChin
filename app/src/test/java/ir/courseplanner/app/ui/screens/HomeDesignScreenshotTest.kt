@@ -146,6 +146,85 @@ class HomeDesignScreenshotTest {
         }
     }
 
+    // -- semester timeline hero states ---------------------------------------
+
+    @Test
+    fun hero_timeline_active_light() {
+        capture(
+            dark = false,
+            name = "design_hero_timeline_light",
+            tag = "home_overview_card"
+        ) {
+            hero(semesterStartEpochDay = sundayEpochDay - 42, nowEpochDay = sundayEpochDay)
+        }
+    }
+
+    @Test
+    fun hero_timeline_active_dark() {
+        capture(
+            dark = true,
+            name = "design_hero_timeline_dark",
+            tag = "home_overview_card"
+        ) {
+            hero(semesterStartEpochDay = sundayEpochDay - 42, nowEpochDay = sundayEpochDay)
+        }
+    }
+
+    @Test
+    fun hero_timeline_before_start_light() {
+        capture(
+            dark = false,
+            name = "design_hero_timeline_before_light",
+            tag = "home_overview_card"
+        ) {
+            hero(semesterStartEpochDay = sundayEpochDay + 10, nowEpochDay = sundayEpochDay)
+        }
+    }
+
+    @Test
+    fun hero_timeline_completed_dark() {
+        capture(
+            dark = true,
+            name = "design_hero_timeline_completed_dark",
+            tag = "home_overview_card"
+        ) {
+            hero(semesterStartEpochDay = sundayEpochDay - 130, nowEpochDay = sundayEpochDay)
+        }
+    }
+
+    @Test
+    fun hero_timeline_missing_start_light() {
+        capture(
+            dark = false,
+            name = "design_hero_timeline_missing_light",
+            tag = "home_overview_card"
+        ) {
+            hero(
+                semesterStartEpochDay = null,
+                nowEpochDay = sundayEpochDay,
+                gapMinutes = 30
+            )
+        }
+    }
+
+    @Composable
+    private fun hero(
+        semesterStartEpochDay: Long?,
+        nowEpochDay: Long,
+        gapMinutes: Int = 150
+    ) {
+        OverviewCard(
+            credits = 12,
+            target = 20,
+            activeDays = 3,
+            gapMinutes = gapMinutes,
+            courseCount = 4,
+            onOptimize = {},
+            semesterStartEpochDay = semesterStartEpochDay,
+            nowEpochDay = nowEpochDay
+        )
+    }
+
     /**
      * Header captures target the card node itself so the review image is the
      * card, not a full phone screen with 80% empty background.

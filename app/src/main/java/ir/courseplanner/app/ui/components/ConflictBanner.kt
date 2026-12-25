@@ -70,8 +70,8 @@ fun ConflictBanner(
                 .fillMaxWidth()
                 .testTag("empty_schedule_banner"),
             shape = TermChinDesign.CardShape,
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+            border = null
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
@@ -193,12 +193,9 @@ fun ConflictBanner(
                 ) {
                     conflicts.forEachIndexed { index, conflict ->
                         AuroraSurface(
-                            shape = TermChinDesign.ControlShape,
-                            color = MaterialTheme.colorScheme.surface,
-                            border = androidx.compose.foundation.BorderStroke(
-                                1.dp,
-                                contentColor.copy(alpha = 0.3f)
-                            )
+                            shape = TermChinDesign.RowShape,
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.75f),
+                            border = null
                         ) {
                             Column(modifier = Modifier.padding(10.dp)) {
                                 Text(

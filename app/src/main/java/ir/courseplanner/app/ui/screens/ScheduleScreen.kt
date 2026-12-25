@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -75,7 +76,10 @@ import ir.courseplanner.app.ui.components.PageHeader
 import ir.courseplanner.app.ui.components.WeeklyTimetable
 import ir.courseplanner.app.ui.presentation.schedule.ScheduleEvent
 import ir.courseplanner.app.ui.presentation.schedule.ScheduleUiState
+import ir.courseplanner.app.ui.theme.AuroraCard
+import ir.courseplanner.app.ui.theme.AuroraOnPrism
 import ir.courseplanner.app.ui.theme.AuroraSurface
+import ir.courseplanner.app.ui.theme.AuroraTone
 import ir.courseplanner.app.ui.theme.BookmarkAmberDark
 import ir.courseplanner.app.ui.theme.BookmarkAmberLight
 import ir.courseplanner.app.ui.theme.TermChinDesign
@@ -135,27 +139,35 @@ internal fun ScheduleContent(
         // Optimization Preference Selector — one row per strategy, the selected
         // row highlighted and explained in place, so the choice reads as a
         // decision rather than a strip of anonymous chips.
-        AuroraSurface(
+        AuroraCard(
             modifier = Modifier.fillMaxWidth(),
             shape = TermChinDesign.CardShape,
-            color = MaterialTheme.colorScheme.surface,
-            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            tone = AuroraTone.Glass,
+            contentPadding = PaddingValues(16.dp)
         ) {
             Column(
-                modifier = Modifier.padding(14.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        Icons.Default.Tune,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(TermChinDesign.ControlShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.Tune,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
                     Text(
                         text = "اولویت و استراتژی بهینه‌سازی",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.semantics { heading() }
                     )
@@ -166,18 +178,11 @@ internal fun ScheduleContent(
                     AuroraSurface(
                         shape = TermChinDesign.RowShape,
                         color = if (isSelected) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
                         } else {
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
                         },
-                        border = androidx.compose.foundation.BorderStroke(
-                            1.dp,
-                            if (isSelected) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
-                            } else {
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                            }
-                        ),
+                        border = null,
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(TermChinDesign.RowShape)
@@ -222,13 +227,13 @@ internal fun ScheduleContent(
         }
 
         // Target Courses Summary Card
-        AuroraSurface(
+        AuroraCard(
             modifier = Modifier.fillMaxWidth(),
             shape = TermChinDesign.CardShape,
-            color = MaterialTheme.colorScheme.surface,
-            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            tone = AuroraTone.Glass,
+            contentPadding = PaddingValues(16.dp)
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -236,18 +241,18 @@ internal fun ScheduleContent(
                 ) {
                     Text(
                         text = "دروس هدف برای برنامه‌ساز",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     AuroraSurface(
-                        shape = TermChinDesign.ChipShape,
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                        shape = TermChinDesign.PillShape,
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
                     ) {
                         Text(
                             text = "${ir.courseplanner.app.util.JalaliDate.toFaDigits(selectedCourses.size)} درس • ${ir.courseplanner.app.util.JalaliDate.toFaDigits(selectedCourses.sumOf { it.course.credits })} واحد",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
                 }
@@ -273,7 +278,8 @@ internal fun ScheduleContent(
                         selectedCourses.forEach { cws ->
                             AuroraSurface(
                                 shape = TermChinDesign.ControlShape,
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                border = null,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
@@ -310,9 +316,10 @@ internal fun ScheduleContent(
 
                     OutlinedButton(
                         onClick = { showConstraintsSheet = true },
-                        shape = TermChinDesign.RowShape,
+                        shape = TermChinDesign.ControlShape,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .height(48.dp)
                             .testTag("planner_constraints_button")
                     ) {
                         Icon(
@@ -366,8 +373,9 @@ internal fun ScheduleContent(
                         enabled = !isGenerating,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .height(52.dp)
                             .testTag("generate_schedules_button"),
-                        shape = TermChinDesign.RowShape
+                        shape = TermChinDesign.ControlShape
                     ) {
                         Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
@@ -436,77 +444,93 @@ internal fun ScheduleContent(
                     ir.courseplanner.app.engine.ScheduleEngine.findExamWarnings(currentScored.schedule)
                 }
 
-                AuroraSurface(
+                AuroraCard(
                     modifier = Modifier.fillMaxWidth(),
                     shape = TermChinDesign.CardShape,
-                    color = MaterialTheme.colorScheme.surface,
-                    border = androidx.compose.foundation.BorderStroke(
-                        1.dp,
-                        if (isBest) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                    )
+                    tone = AuroraTone.Glass,
+                    contentPadding = PaddingValues(16.dp)
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        // Navigation Header
-                        Row(
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        // Navigation Header: the ranked proposal rides a prism
+                        // banner so the generator's output is the focal point of
+                        // the screen the moment it appears.
+                        AuroraCard(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            shape = TermChinDesign.RowShape,
+                            tone = AuroraTone.Prism,
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
                         ) {
-                            IconButton(onClick = { onEvent(ScheduleEvent.PreviousCombination) }) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "برنامهٔ قبلی")
-                            }
-
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    if (isBest) {
-                                        Icon(
-                                            Icons.Default.Star,
-                                            contentDescription = null,
-                                            tint = if (isDark) BookmarkAmberDark else BookmarkAmberLight,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                    }
-                                    Text(
-                                        text = if (isBest) "پیشنهاد برتر" else "پیشنهاد ${ir.courseplanner.app.util.JalaliDate.toFaDigits(generationState.currentIndex + 1)} از ${ir.courseplanner.app.util.JalaliDate.toFaDigits(count)}",
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = if (isBest) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        softWrap = false
+                            val prismInk = AuroraOnPrism
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconButton(onClick = { onEvent(ScheduleEvent.PreviousCombination) }) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = "برنامهٔ قبلی",
+                                        tint = prismInk
                                     )
                                 }
 
-                                Text(
-                                    text = "${ir.courseplanner.app.util.JalaliDate.toFaDigits(totalCredits)} واحد • ${ir.courseplanner.app.util.JalaliDate.toFaDigits(currentScored.schedule.size)} درس • ${ir.courseplanner.app.util.JalaliDate.toFaDigits(currentScored.activeDaysCount)} روز",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    softWrap = false
-                                )
-
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = "امتیاز ${currentScored.score}",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.primary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        softWrap = false
-                                    )
-                                    TextButton(onClick = { showBreakdown = true }) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (isBest) {
+                                            Icon(
+                                                Icons.Default.Star,
+                                                contentDescription = null,
+                                                tint = prismInk,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                        }
                                         Text(
-                                            "چرا این برنامه؟",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Bold
+                                            text = if (isBest) "پیشنهاد برتر" else "پیشنهاد ${ir.courseplanner.app.util.JalaliDate.toFaDigits(generationState.currentIndex + 1)} از ${ir.courseplanner.app.util.JalaliDate.toFaDigits(count)}",
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                            color = prismInk,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            softWrap = false
                                         )
                                     }
-                                }
-                            }
 
-                            IconButton(onClick = { onEvent(ScheduleEvent.NextCombination) }) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "برنامهٔ بعدی")
+                                    Text(
+                                        text = "${ir.courseplanner.app.util.JalaliDate.toFaDigits(totalCredits)} واحد • ${ir.courseplanner.app.util.JalaliDate.toFaDigits(currentScored.schedule.size)} درس • ${ir.courseplanner.app.util.JalaliDate.toFaDigits(currentScored.activeDaysCount)} روز",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = prismInk.copy(alpha = 0.86f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        softWrap = false
+                                    )
+
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = "امتیاز ${currentScored.score}",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = prismInk.copy(alpha = 0.86f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            softWrap = false
+                                        )
+                                        TextButton(onClick = { showBreakdown = true }) {
+                                            Text(
+                                                "چرا این برنامه؟",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = prismInk
+                                            )
+                                        }
+                                    }
+                                }
+
+                                IconButton(onClick = { onEvent(ScheduleEvent.NextCombination) }) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.ArrowForward,
+                                        contentDescription = "برنامهٔ بعدی",
+                                        tint = prismInk
+                                    )
+                                }
                             }
                         }
 
@@ -664,9 +688,9 @@ internal fun ScheduleContent(
                             enabled = generationState.canApplyCurrent,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(44.dp)
+                                .height(48.dp)
                                 .testTag("apply_generated_schedule_button"),
-                            shape = TermChinDesign.RowShape
+                            shape = TermChinDesign.ControlShape
                         ) {
                             Icon(Icons.Default.Check, contentDescription = null)
                             Spacer(modifier = Modifier.width(6.dp))
@@ -694,7 +718,9 @@ internal fun ScheduleContent(
                 if (showBreakdown) {
                     ModalBottomSheet(
                         onDismissRequest = { showBreakdown = false },
-                        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+                        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
                     ) {
                         ScoreBreakdownSheet(scored = currentScored)
                     }
@@ -708,7 +734,9 @@ internal fun ScheduleContent(
     if (showConstraintsSheet) {
         ModalBottomSheet(
             onDismissRequest = { showConstraintsSheet = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
         ) {
             PlannerConstraintsSheet(
                 constraints = plannerConstraints,
@@ -879,8 +907,8 @@ private fun MetricBox(
 ) {
     AuroraSurface(
         shape = TermChinDesign.RowShape,
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+        border = null,
         modifier = modifier
     ) {
         Column(

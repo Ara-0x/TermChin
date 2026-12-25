@@ -48,12 +48,15 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -106,6 +109,7 @@ fun CoursesScreen(
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CoursesContent(
     state: CoursesUiState,
@@ -133,6 +137,27 @@ internal fun CoursesContent(
     var courseToDelete by remember { mutableStateOf<Course?>(null) }
     var courseToEdit by remember { mutableStateOf<Course?>(null) }
     var sectionToEdit by remember { mutableStateOf<SectionWithDetails?>(null) }
+    var showFiltersSheet by remember { mutableStateOf(false) }
+
+    // Filter state lives here so both the compact toolbar badge and the filter
+    // sheet read the same source of truth.
+    val unitsFilter = state.unitsFilter
+    val degreeFilter = state.degreeFilter
+    val dayFilter = state.dayFilter
+    val onlyWithSessions = state.onlyWithSessions
+    val activeFilterCount =
+        (if (selectedDept != null) 1 else 0) +
+            (if (unitsFilter != CourseUnitsFilter.ALL) 1 else 0) +
+            (if (degreeFilter != CourseDegreeFilter.ALL) 1 else 0) +
+            (if (dayFilter != null) 1 else 0) +
+            (if (onlyWithSessions) 1 else 0)
+    val activeFilterSummary = listOfNotNull(
+        selectedDept,
+        degreeFilter.takeIf { it != CourseDegreeFilter.ALL }?.titleFa,
+        unitsFilter.takeIf { it != CourseUnitsFilter.ALL }?.titleFa,
+        dayFilter?.let { ClassSession.getDayName(it) },
+        "دارای ساعت".takeIf { onlyWithSessions }
+    ).joinToString(" • ")
 
     val departments = departmentNames
     // Stable signature of the enrollment set: conflict checks are recomputed
@@ -151,8 +176,8 @@ internal fun CoursesContent(
                 text = { Text("افزودن درس", fontWeight = FontWeight.Bold, fontSize = 13.sp) },
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
-                shape = TermChinDesign.RowShape,
-                elevation = androidx.compose.material3.FloatingActionButtonDefaults.elevation(defaultElevation = 1.dp),
+                shape = TermChinDesign.PillShape,
+                elevation = androidx.compose.material3.FloatingActionButtonDefaults.elevation(defaultElevation = 4.dp),
                 modifier = Modifier.testTag("fab_add_course")
             )
         }
@@ -195,76 +220,155 @@ internal fun CoursesContent(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Search field sits directly on the page: wrapping it in another
-            // bordered surface drew two rectangles around one input.
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { onEvent(CoursesEvent.SearchQueryChange(it)) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("course_search_input"),
-                placeholder = {
-                    Text(
-                        "جست‌وجوی درس، کد، دانشکده یا استاد...",
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                    )
-                },
-                leadingIcon = {
+            // Studio toolbar: a filled quiet search field paired with a single
+            // filter button that opens the filter sheet. Filters are no longer
+            // an inline panel pushing the ledger down the page.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                TextField(
+                    value = searchQuery,
+                    onValueChange = { onEvent(CoursesEvent.SearchQueryChange(it)) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("course_search_input"),
+                    placeholder = {
+                        Text(
+                            "جست‌وجوی درس، کد یا استاد...",
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Default.Search,
+                            contentDescription = "جست‌وجوی درس",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    trailingIcon = {
+                        if (searchQuery.isNotBlank()) {
+                            IconButton(onClick = { onEvent(CoursesEvent.SearchQueryChange("")) }) {
+                                Icon(Icons.Default.Clear, contentDescription = "پاک کردن جست‌وجو")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                        disabledIndicatorColor = Color.Transparent,
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        cursorColor = MaterialTheme.colorScheme.primary
+                    ),
+                    shape = TermChinDesign.ControlShape
+                )
+                Box(
+                    modifier = Modifier
+                        .size(TermChinDesign.MinTouchHeight)
+                        .clip(TermChinDesign.ControlShape)
+                        .background(
+                            if (activeFilterCount > 0) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                        )
+                        .clickable { showFiltersSheet = true }
+                        .testTag("course_filter_button"),
+                    contentAlignment = Alignment.Center
+                ) {
                     Icon(
-                        Icons.Default.Search,
-                        contentDescription = "جست‌وجوی درس",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        Icons.Default.FilterList,
+                        contentDescription = "فیلترها",
+                        tint = if (activeFilterCount > 0) MaterialTheme.colorScheme.onPrimary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(22.dp)
                     )
-                },
-                trailingIcon = {
-                    if (searchQuery.isNotBlank()) {
-                        IconButton(onClick = { onEvent(CoursesEvent.SearchQueryChange("")) }) {
-                            Icon(Icons.Default.Clear, contentDescription = "پاک کردن جست‌وجو")
+                    if (activeFilterCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(4.dp)
+                                .size(16.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.onPrimary),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = JalaliDate.toFaDigits(activeFilterCount),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary
+                            )
                         }
                     }
-                },
-                singleLine = true,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                ),
-                shape = TermChinDesign.ControlShape
-            )
+                }
+            }
+
+            if (activeFilterSummary.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = activeFilterSummary,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = { onEvent(CoursesEvent.ClearCourseFilters) },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                    ) {
+                        Text("حذف فیلترها", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Academic-record shortcut: passed courses are a separate page,
-            // never mixed into «دروس من» or the generator. A quiet inline row
-            // keeps it reachable without competing with the course list.
+            // Academic-record shortcut: a quiet tonal tile, never part of the
+            // current-term ledger or the generator.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(TermChinDesign.RowShape)
+                    .background(MaterialTheme.colorScheme.surface)
+                    .border(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                        TermChinDesign.RowShape
+                    )
                     .clickable { onEvent(CoursesEvent.OpenPassedCourses) }
                     .testTag("open_passed_courses")
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(28.dp)
-                        .clip(TermChinDesign.MicroShape)
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)),
+                        .size(38.dp)
+                        .clip(TermChinDesign.ControlShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         Icons.Default.School,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp)
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "دروس پاس‌شده",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
@@ -285,7 +389,7 @@ internal fun CoursesContent(
                 )
             }
 
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             // Quick-add by course code: matches inside the hidden portal catalog
             // (courses not yet in "my courses"). The cards are rendered inside the
@@ -304,271 +408,6 @@ internal fun CoursesContent(
                         (cws.course.code.contains(q, ignoreCase = true) ||
                             cws.course.name.contains(q, ignoreCase = true))
                 }.take(6)
-            }
-
-            // Advanced filter panel (department / degree / units / day):
-            // collapsible so the list stays compact. Status tabs + sort live
-            // pinned below, always visible. Badge shows the active-filter count.
-            val unitsFilter = state.unitsFilter
-            val degreeFilter = state.degreeFilter
-            val dayFilter = state.dayFilter
-            val onlyWithSessions = state.onlyWithSessions
-            var filtersExpanded by remember { mutableStateOf(false) }
-            val activeFilterCount =
-                (if (selectedDept != null) 1 else 0) +
-                    (if (unitsFilter != CourseUnitsFilter.ALL) 1 else 0) +
-                    (if (degreeFilter != CourseDegreeFilter.ALL) 1 else 0) +
-                    (if (dayFilter != null) 1 else 0) +
-                    (if (onlyWithSessions) 1 else 0)
-            // One-line summary shown on the collapsed header, so applied
-            // filters are visible without expanding the panel.
-            val activeFilterSummary = listOfNotNull(
-                selectedDept,
-                degreeFilter.takeIf { it != CourseDegreeFilter.ALL }?.titleFa,
-                unitsFilter.takeIf { it != CourseUnitsFilter.ALL }?.titleFa,
-                dayFilter?.let { ClassSession.getDayName(it) },
-                "دارای ساعت".takeIf { onlyWithSessions }
-            ).joinToString(" • ")
-
-            AuroraSurface(
-                shape = TermChinDesign.CardShape,
-                color = MaterialTheme.colorScheme.surface,
-                border = androidx.compose.foundation.BorderStroke(
-                    1.dp,
-                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { filtersExpanded = !filtersExpanded }
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.FilterList,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "فیلترهای پیشرفته",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        if (activeFilterCount > 0) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primary)
-                                    .padding(horizontal = 7.dp, vertical = 1.dp)
-                            ) {
-                                Text(
-                                    text = "$activeFilterCount",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.onPrimary
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.weight(1f))
-                        if (activeFilterCount > 0) {
-                            TextButton(onClick = { onEvent(CoursesEvent.ClearCourseFilters) }) {
-                                Text("حذف همه", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                        Icon(
-                            if (filtersExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    if (!filtersExpanded && activeFilterSummary.isNotEmpty()) {
-                        Text(
-                            text = activeFilterSummary,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(start = 26.dp)
-                        )
-                    }
-                }
-            }
-
-            AnimatedVisibility(
-                visible = filtersExpanded,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    // Department filter chips
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        departments.forEach { dept ->
-                            val isSelected = if (dept == "همه") selectedDept == null else selectedDept == dept
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = {
-                                    onEvent(
-                                        CoursesEvent.SelectDepartment(if (dept == "همه") null else dept)
-                                    )
-                                },
-                                label = {
-                                    Text(
-                                        text = dept,
-                                        fontSize = 12.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                                    )
-                                },
-                                shape = TermChinDesign.ControlShape,
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            )
-                        }
-                    }
-
-                    // Degree level chips (کاردانی / کارشناسی / ارشد)
-                    FilterLabelRow(label = "مقطع:")
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        CourseDegreeFilter.values().forEach { filter ->
-                            val isSelected = degreeFilter == filter
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = { onEvent(CoursesEvent.SetDegreeFilter(filter)) },
-                                label = {
-                                    Text(
-                                        text = filter.titleFa,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                                    )
-                                },
-                                shape = TermChinDesign.ControlShape,
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            )
-                        }
-                    }
-
-                    // Units chips
-                    FilterLabelRow(label = "واحد:")
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        CourseUnitsFilter.values().forEach { filter ->
-                            val isSelected = unitsFilter == filter
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = { onEvent(CoursesEvent.SetUnitsFilter(filter)) },
-                                label = {
-                                    Text(
-                                        text = filter.titleFa,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                                    )
-                                },
-                                shape = TermChinDesign.ControlShape,
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            )
-                        }
-                    }
-
-                    // Class-time presence is unrelated to credit units, so it
-                    // gets its own row instead of hiding inside the units row.
-                    FilterLabelRow(label = "ساعت کلاسی:")
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        FilterChip(
-                            selected = onlyWithSessions,
-                            onClick = { onEvent(CoursesEvent.SetOnlyWithSessions(!onlyWithSessions)) },
-                            label = {
-                                Text(
-                                    "فقط دارای ساعت کلاسی",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = if (onlyWithSessions) FontWeight.Bold else FontWeight.Normal
-                                )
-                            },
-                            shape = TermChinDesign.ControlShape,
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        )
-                    }
-
-                    // Class-day chips
-                    FilterLabelRow(label = "روز کلاس:")
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        FilterChip(
-                            selected = dayFilter == null,
-                            onClick = { onEvent(CoursesEvent.SetDayFilter(null)) },
-                            label = { Text("همه روزها", fontSize = 11.5.sp) },
-                            shape = TermChinDesign.ControlShape
-                        )
-                        FILTERABLE_DAYS.forEach { day ->
-                            val isSelected = dayFilter == day
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = {
-                                    onEvent(CoursesEvent.SetDayFilter(if (isSelected) null else day))
-                                },
-                                label = {
-                                    Text(
-                                        text = ClassSession.getDayName(day),
-                                        fontSize = 11.5.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                                    )
-                                },
-                                shape = TermChinDesign.ControlShape,
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            )
-                        }
-                    }
-
-                }
             }
 
             Spacer(modifier = Modifier.height(4.dp))
@@ -618,10 +457,9 @@ internal fun CoursesContent(
                         .weight(1f),
                     contentAlignment = Alignment.Center
                 ) {
-                    AuroraSurface(
+                    ir.courseplanner.app.ui.theme.AuroraCard(
                         shape = TermChinDesign.CardShape,
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
+                        tone = ir.courseplanner.app.ui.theme.AuroraTone.Glass,
                         modifier = Modifier.padding(24.dp)
                     ) {
                         Column(
@@ -792,6 +630,195 @@ internal fun CoursesContent(
         }
     }
 
+    // Filter sheet: all course filters live in one bottom sheet instead of an
+    // inline panel, so the ledger stays at the top of the screen.
+    if (showFiltersSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showFiltersSheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "فیلترهای درس‌ها",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (activeFilterCount > 0) {
+                        TextButton(onClick = { onEvent(CoursesEvent.ClearCourseFilters) }) {
+                            Text("حذف همه", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                FilterLabelRow(label = "دانشکده")
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    departments.forEach { dept ->
+                        val isSelected = if (dept == "همه") selectedDept == null else selectedDept == dept
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                onEvent(CoursesEvent.SelectDepartment(if (dept == "همه") null else dept))
+                            },
+                            label = {
+                                Text(
+                                    text = dept,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                )
+                            },
+                            shape = TermChinDesign.PillShape,
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                            )
+                        )
+                    }
+                }
+
+                FilterLabelRow(label = "مقطع")
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    CourseDegreeFilter.values().forEach { filter ->
+                        val isSelected = degreeFilter == filter
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { onEvent(CoursesEvent.SetDegreeFilter(filter)) },
+                            label = {
+                                Text(
+                                    text = filter.titleFa,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                )
+                            },
+                            shape = TermChinDesign.PillShape,
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                            )
+                        )
+                    }
+                }
+
+                FilterLabelRow(label = "واحد")
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    CourseUnitsFilter.values().forEach { filter ->
+                        val isSelected = unitsFilter == filter
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { onEvent(CoursesEvent.SetUnitsFilter(filter)) },
+                            label = {
+                                Text(
+                                    text = filter.titleFa,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                )
+                            },
+                            shape = TermChinDesign.PillShape,
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                            )
+                        )
+                    }
+                }
+
+                FilterLabelRow(label = "روز کلاس")
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = dayFilter == null,
+                        onClick = { onEvent(CoursesEvent.SetDayFilter(null)) },
+                        label = { Text("همه روزها", fontSize = 12.sp) },
+                        shape = TermChinDesign.PillShape
+                    )
+                    FILTERABLE_DAYS.forEach { day ->
+                        val isSelected = dayFilter == day
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                onEvent(CoursesEvent.SetDayFilter(if (isSelected) null else day))
+                            },
+                            label = {
+                                Text(
+                                    text = ClassSession.getDayName(day),
+                                    fontSize = 12.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                )
+                            },
+                            shape = TermChinDesign.PillShape,
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                            )
+                        )
+                    }
+                }
+
+                FilterChip(
+                    selected = onlyWithSessions,
+                    onClick = { onEvent(CoursesEvent.SetOnlyWithSessions(!onlyWithSessions)) },
+                    label = {
+                        Text(
+                            "فقط دارای ساعت کلاسی",
+                            fontSize = 12.sp,
+                            fontWeight = if (onlyWithSessions) FontWeight.Bold else FontWeight.Normal
+                        )
+                    },
+                    shape = TermChinDesign.PillShape,
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                    )
+                )
+
+                Button(
+                    onClick = { showFiltersSheet = false },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(TermChinDesign.PrimaryButtonHeight),
+                    shape = TermChinDesign.ControlShape
+                ) {
+                    Text(
+                        text = if (activeFilterCount > 0) "نمایش نتایج" else "بستن",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+
     // Add Course Dialog
     if (showAddCourseDialog) {
         AddCourseDialog(
@@ -899,6 +926,8 @@ internal fun CoursesContent(
     courseToDelete?.let { targetCourse ->
         AlertDialog(
             onDismissRequest = { courseToDelete = null },
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             icon = { Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
             title = { Text("حذف درس «${targetCourse.name}»", fontWeight = FontWeight.Bold) },
             text = { Text("آیا مطمئن هستید که می‌خواهید این درس و تمام گروه‌های آن را حذف کنید؟") },
@@ -935,29 +964,27 @@ private fun SortChip(
 ) {
     AuroraSurface(
         onClick = onClick,
-        shape = TermChinDesign.ControlShape,
-        color = MaterialTheme.colorScheme.surface,
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-        ),
+        shape = TermChinDesign.PillShape,
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        border = null,
         modifier = Modifier.testTag("course_sort_control")
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 Icons.AutoMirrored.Filled.Sort,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(15.dp)
             )
-            Spacer(modifier = Modifier.width(4.dp))
+            Spacer(modifier = Modifier.width(5.dp))
             Text(
                 text = sortOrder.titleFa,
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
                 maxLines = 1
             )
         }

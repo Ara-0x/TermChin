@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -69,7 +70,9 @@ import ir.courseplanner.app.engine.ScheduleEngine
 import ir.courseplanner.app.ui.theme.CourseColorListDark
 import ir.courseplanner.app.ui.theme.CourseColorListLight
 import ir.courseplanner.app.ui.theme.TermChinDesign
+import ir.courseplanner.app.ui.theme.AuroraCard
 import ir.courseplanner.app.ui.theme.AuroraSurface
+import ir.courseplanner.app.ui.theme.AuroraTone
 
 data class TimetableItem(
     val section: SectionWithDetails,
@@ -183,19 +186,16 @@ fun WeeklyTimetable(
             }
 
             AuroraSurface(
-                shape = TermChinDesign.ControlShape,
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                border = androidx.compose.foundation.BorderStroke(
-                    1.dp,
-                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                )
+                shape = TermChinDesign.PillShape,
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                border = null
             ) {
-                Row(modifier = Modifier.padding(3.dp)) {
+                Row(modifier = Modifier.padding(4.dp)) {
                     val isGrid = viewMode == "grid"
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(TermChinDesign.MicroShape)
+                            .clip(TermChinDesign.PillShape)
                             .background(
                                 if (isGrid) MaterialTheme.colorScheme.primaryContainer
                                 else Color.Transparent
@@ -226,7 +226,7 @@ fun WeeklyTimetable(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(TermChinDesign.MicroShape)
+                            .clip(TermChinDesign.PillShape)
                             .background(
                                 if (!isGrid) MaterialTheme.colorScheme.primaryContainer
                                 else Color.Transparent
@@ -298,8 +298,8 @@ fun WeeklyTimetable(
                     .fillMaxWidth()
                     .height(160.dp)
                     .clip(TermChinDesign.CardShape)
-                    .background(MaterialTheme.colorScheme.surface)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), TermChinDesign.CardShape),
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), TermChinDesign.CardShape),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
@@ -354,6 +354,8 @@ fun WeeklyTimetable(
     inspectItem?.let { item ->
         AlertDialog(
             onDismissRequest = { inspectItem = null },
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
@@ -374,9 +376,9 @@ fun WeeklyTimetable(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     AuroraSurface(
-                        shape = TermChinDesign.ControlShape,
-                        color = item.color.copy(alpha = 0.08f),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, item.color.copy(alpha = 0.3f))
+                        shape = TermChinDesign.RowShape,
+                        color = item.color.copy(alpha = 0.12f),
+                        border = null
                     ) {
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
@@ -465,7 +467,7 @@ fun WeeklyTimetable(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(TermChinDesign.MinTouchHeight),
-                                shape = TermChinDesign.RowShape
+                                shape = TermChinDesign.PillShape
                             ) {
                                 Icon(
                                     Icons.Default.Schedule,
@@ -529,18 +531,13 @@ private fun TimetableGridView(
     val headerHeight = 38.dp
     val rowGap = 3.dp
 
-    AuroraSurface(
-        modifier = Modifier
-            .fillMaxWidth(),
+    AuroraCard(
+        modifier = Modifier.fillMaxWidth(),
         shape = TermChinDesign.CardShape,
-        color = MaterialTheme.colorScheme.surface,
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        tone = AuroraTone.Glass,
+        contentPadding = PaddingValues(10.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(10.dp)
-        ) {
+        Row(modifier = Modifier.fillMaxWidth()) {
             // The hour gutter is pinned: it stays readable while the day
             // columns scroll, which on a phone is barely two columns wide.
             Column {
@@ -548,8 +545,8 @@ private fun TimetableGridView(
                     modifier = Modifier
                         .width(timeColumnWidth)
                         .height(headerHeight)
-                        .clip(TermChinDesign.ChipShape)
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)),
+                        .clip(TermChinDesign.PillShape)
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -568,8 +565,8 @@ private fun TimetableGridView(
                             .width(timeColumnWidth)
                             .height(slotHeights[index] + rowGap * 2)
                             .padding(vertical = rowGap)
-                            .clip(TermChinDesign.ChipShape)
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f)),
+                            .clip(TermChinDesign.RowShape)
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -617,10 +614,10 @@ private fun TimetableGridView(
                                 .width(dayColumnWidth)
                                 .height(headerHeight)
                                 .padding(horizontal = 3.dp)
-                                .clip(TermChinDesign.ChipShape)
+                                .clip(TermChinDesign.PillShape)
                                 .background(
                                     if (isToday) MaterialTheme.colorScheme.primaryContainer
-                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
@@ -659,12 +656,12 @@ private fun TimetableGridView(
                                     .width(dayColumnWidth)
                                     .height(slotHeights[index])
                                     .padding(horizontal = 3.dp)
-                                    .clip(TermChinDesign.ChipShape)
+                                    .clip(TermChinDesign.RowShape)
                                     .background(
                                         if (matchingItems.isNotEmpty()) {
-                                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
                                         } else {
-                                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.12f)
+                                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.18f)
                                         }
                                     ),
                                 contentAlignment = Alignment.Center
@@ -713,9 +710,9 @@ private fun ClassBlock(
                 contentDescription = "${item.section.courseName}، ${ir.courseplanner.app.util.JalaliDate.toFaDigits(item.session.startTime)} تا ${ir.courseplanner.app.util.JalaliDate.toFaDigits(item.session.endTime)}"
             }
             .clickable { onClick() },
-        shape = TermChinDesign.ChipShape,
-        color = item.color.copy(alpha = 0.12f),
-        border = androidx.compose.foundation.BorderStroke(1.dp, item.color.copy(alpha = 0.7f))
+        shape = TermChinDesign.RowShape,
+        color = item.color.copy(alpha = 0.18f),
+        border = androidx.compose.foundation.BorderStroke(1.dp, item.color.copy(alpha = 0.55f))
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 4.dp, vertical = if (isMultiple) 3.dp else 5.dp),
@@ -1023,8 +1020,8 @@ private fun TimetableDayView(
                     .fillMaxWidth()
                     .height(130.dp)
                     .clip(TermChinDesign.CardShape)
-                    .background(MaterialTheme.colorScheme.surface)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), TermChinDesign.CardShape),
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), TermChinDesign.CardShape),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
@@ -1063,7 +1060,7 @@ private fun TimetableDayView(
                 // buckets — because buckets are a display grid, not session
                 // boundaries.
                 dayItems.forEach { item ->
-                        AuroraSurface(
+                        AuroraCard(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .alpha(
@@ -1072,26 +1069,19 @@ private fun TimetableDayView(
                                 )
                                 .clickable { onItemClick(item) },
                             shape = TermChinDesign.CardShape,
-                            color = MaterialTheme.colorScheme.surface,
-                            // One border weight everywhere (1.dp). The old 1.2.dp
-                            // read as a visual offset next to the other cards.
-                            border = androidx.compose.foundation.BorderStroke(
-                                1.dp,
-                                item.color.copy(alpha = 0.4f)
-                            )
+                            tone = AuroraTone.Glass,
+                            contentPadding = PaddingValues(14.dp)
                         ) {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 // Left accent color bar
                                 Box(
                                     modifier = Modifier
                                         .width(4.dp)
-                                        .height(48.dp)
-                                        .clip(TermChinDesign.MicroShape)
+                                        .height(52.dp)
+                                        .clip(TermChinDesign.PillShape)
                                         .background(item.color)
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
@@ -1104,7 +1094,7 @@ private fun TimetableDayView(
                                     ) {
                                         Text(
                                             text = item.section.courseName,
-                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
                                             color = MaterialTheme.colorScheme.onSurface,
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis,
@@ -1113,14 +1103,15 @@ private fun TimetableDayView(
                                         )
                                         if (item.session.weekType != WeekType.EVERY_WEEK) {
                                             AuroraSurface(
-                                                shape = TermChinDesign.MicroShape,
-                                                color = item.color.copy(alpha = 0.15f)
+                                                shape = TermChinDesign.PillShape,
+                                                color = item.color.copy(alpha = 0.18f),
+                                                border = null
                                             ) {
                                                 Text(
                                                     text = item.session.weekType.titleFa,
                                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.sp),
                                                     color = item.color,
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                     softWrap = false
@@ -1180,9 +1171,9 @@ private fun TimetableDayView(
 
                                 // Time badge on right
                                 AuroraSurface(
-                                    shape = TermChinDesign.ControlShape,
-                                    color = item.color.copy(alpha = 0.12f),
-                                    border = androidx.compose.foundation.BorderStroke(1.dp, item.color.copy(alpha = 0.3f))
+                                    shape = TermChinDesign.PillShape,
+                                    color = item.color.copy(alpha = 0.14f),
+                                    border = null
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),

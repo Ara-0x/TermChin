@@ -1,4 +1,4 @@
-package ir.courseplanner.app.ui.theme
+﻿package ir.courseplanner.app.ui.theme
 
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Brush
@@ -25,8 +25,8 @@ object TermChinDesign {
     /** App shell shadow: 0 0 80px rgba(35, 29, 77, 0.1). */
     val ShellElevation: Dp = 80.dp
 
-    /** Every card on every screen — one radius, no competing scales. */
-    val CardRadius: Dp = 22.dp
+    /** Every card on every screen â€” one radius, no competing scales. */
+    val CardRadius: Dp = 24.dp
 
     /** Nested rows inside a card. */
     val RowRadius: Dp = 16.dp
@@ -35,10 +35,10 @@ object TermChinDesign {
     val PillRadius: Dp = 20.dp
 
     /** Compact control radius (chips, badges, segmented buttons). */
-    val ChipRadius: Dp = 10.dp
+    val ChipRadius: Dp = 12.dp
 
-    /** Input / small-button radius — one step under the nested row. */
-    val ControlRadius: Dp = 13.dp
+    /** Input / small-button radius â€” one step under the nested row. */
+    val ControlRadius: Dp = 14.dp
 
     /** Micro accent radius for tiny bars and mini badges. */
     val MicroRadius: Dp = 8.dp
@@ -47,10 +47,10 @@ object TermChinDesign {
     val HeroRadius: Dp = 28.dp
 
     /** Large radius for planner card (CSS: 26px). */
-    val PlannerRadius: Dp = 26.dp
+    val PlannerRadius: Dp = 24.dp
 
     /** Bottom navigation pill radius (CSS: 25px). */
-    val BottomNavRadius: Dp = 25.dp
+    val BottomNavRadius: Dp = 24.dp
 
     /** The only card elevation in the app. Hierarchy comes from tonal surface
      * color and a hairline outline, never a second shadow step. */
@@ -62,7 +62,7 @@ object TermChinDesign {
     /** Small inline icon (buttons, compact rows). */
     val IconSm: Dp = 16.dp
 
-    /** Bottom-navigation icons — uniform for all five destinations. */
+    /** Bottom-navigation icons â€” uniform for all five destinations. */
     val NavIcon: Dp = 24.dp
 
     /** Empty-state / onboarding illustration icon. */
@@ -165,7 +165,7 @@ object TermChinDesign {
 
     /**
      * Selected date-cell wash: a flat accent tint. Deliberately a single flat
-     * color, not a gradient — selection state is communicated by tint plus
+     * color, not a gradient â€” selection state is communicated by tint plus
      * border weight only, so nothing on screen looks "lit up".
      */
     fun selectedCell(accent: Color): Brush = SolidColor(accent)

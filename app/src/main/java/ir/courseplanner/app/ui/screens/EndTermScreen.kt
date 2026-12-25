@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -60,7 +61,10 @@ import ir.courseplanner.app.ui.EndTermUiState
 import ir.courseplanner.app.ui.components.TermArchiveNameDialog
 import ir.courseplanner.app.ui.presentation.endterm.EndTermEvent
 import ir.courseplanner.app.ui.presentation.endterm.EndTermScreenUiState
+import ir.courseplanner.app.ui.theme.AuroraCard
+import ir.courseplanner.app.ui.theme.AuroraOnPrism
 import ir.courseplanner.app.ui.theme.AuroraSurface
+import ir.courseplanner.app.ui.theme.AuroraTone
 import ir.courseplanner.app.ui.theme.TermChinDesign
 import ir.courseplanner.app.ui.theme.auroraAccentBrush
 import ir.courseplanner.app.util.JalaliDate
@@ -171,16 +175,14 @@ private fun EndTermForm(
                 )
             }
             item {
-                AuroraSurface(
+                AuroraCard(
                     modifier = Modifier.fillMaxWidth(),
                     shape = TermChinDesign.CardShape,
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                    tone = AuroraTone.Glass,
+                    contentPadding = PaddingValues(16.dp)
                 ) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
@@ -254,7 +256,7 @@ private fun EndTermForm(
                         .fillMaxWidth()
                         .height(TermChinDesign.PrimaryButtonHeight)
                         .testTag("end_term_review_button"),
-                    shape = TermChinDesign.ControlShape
+                    shape = TermChinDesign.PillShape
                 ) {
                     Text("مرور و تأیید نهایی", fontWeight = FontWeight.Bold)
                 }
@@ -269,32 +271,31 @@ private fun EndTermCourseCard(
     onStatus: (TermCourseStatus) -> Unit,
     onGrade: (String) -> Unit
 ) {
-    AuroraSurface(
+    val scheme = MaterialTheme.colorScheme
+    AuroraCard(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("end_term_course_${course.courseId}"),
         shape = TermChinDesign.CardShape,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        tone = AuroraTone.Glass,
+        contentPadding = PaddingValues(16.dp)
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
                         .size(TermChinDesign.CourseAvatarSize)
                         .clip(TermChinDesign.ControlShape)
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                        .background(scheme.primaryContainer),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         Icons.Default.School,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = scheme.onPrimaryContainer,
                         modifier = Modifier.size(TermChinDesign.IconMd)
                     )
                 }
@@ -302,8 +303,8 @@ private fun EndTermCourseCard(
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = course.name,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface,
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                        color = scheme.onSurface,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -351,7 +352,14 @@ private fun EndTermCourseCard(
                 label = { Text("نمرهٔ نهایی (اختیاری)", fontSize = 12.sp) },
                 placeholder = { Text("مثلاً ۱۸٫۵ یا A", fontSize = 12.sp) },
                 singleLine = true,
-                shape = TermChinDesign.ControlShape
+                shape = TermChinDesign.RowShape,
+                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = scheme.surface,
+                    unfocusedContainerColor = scheme.surfaceVariant.copy(alpha = 0.45f),
+                    focusedBorderColor = scheme.primary.copy(alpha = 0.7f),
+                    unfocusedBorderColor = scheme.outlineVariant.copy(alpha = 0.45f),
+                    cursorColor = scheme.primary
+                )
             )
 
             AttendanceSnapshotLine(stats = course.attendance)
@@ -382,10 +390,12 @@ private fun StatusChipRow(
                         fontWeight = if (selected == status) FontWeight.Bold else FontWeight.Normal
                     )
                 },
-                shape = TermChinDesign.ChipShape,
+                shape = TermChinDesign.PillShape,
                 colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = accent.copy(alpha = 0.18f),
-                    selectedLabelColor = accent
+                    selectedContainerColor = accent.copy(alpha = 0.2f),
+                    selectedLabelColor = accent,
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant
                 ),
                 modifier = Modifier.testTag("end_term_status_${courseId}_${status.name}")
             )
@@ -412,18 +422,16 @@ private fun AttendanceSnapshotLine(stats: AttendanceStats) {
 
 @Composable
 private fun EmptyEndTerm(onOpenCourses: () -> Unit) {
-    AuroraSurface(
+    AuroraCard(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 16.dp),
+            .padding(top = 12.dp),
         shape = TermChinDesign.CardShape,
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+        tone = AuroraTone.Glass,
+        contentPadding = PaddingValues(24.dp)
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(24.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -443,7 +451,7 @@ private fun EmptyEndTerm(onOpenCourses: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Button(onClick = onOpenCourses) { Text("رفتن به دروس") }
+            Button(onClick = onOpenCourses, shape = TermChinDesign.PillShape) { Text("رفتن به دروس", fontWeight = FontWeight.Bold) }
         }
     }
 }
@@ -476,21 +484,19 @@ private fun EndTermReview(
                 SummaryStatsCard(state)
             }
             item {
-                AuroraSurface(
+                AuroraCard(
                     modifier = Modifier.fillMaxWidth(),
                     shape = TermChinDesign.CardShape,
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                    tone = AuroraTone.Glass,
+                    contentPadding = PaddingValues(16.dp)
                 ) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
                             "نتیجهٔ هر درس",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold)
                         )
                         state.courses.forEach { course ->
                             ReviewCourseRow(course)
@@ -537,8 +543,8 @@ private fun EndTermReview(
                     modifier = Modifier
                         .weight(1f)
                         .height(TermChinDesign.PrimaryButtonHeight),
-                    shape = TermChinDesign.ControlShape
-                ) { Text("بازگشت") }
+                    shape = TermChinDesign.PillShape
+                ) { Text("بازگشت", fontWeight = FontWeight.Bold) }
                 Button(
                     onClick = onConfirm,
                     enabled = !state.isSubmitting,
@@ -546,7 +552,7 @@ private fun EndTermReview(
                         .weight(1.4f)
                         .height(TermChinDesign.PrimaryButtonHeight)
                         .testTag("end_term_confirm_button"),
-                    shape = TermChinDesign.ControlShape
+                    shape = TermChinDesign.PillShape
                 ) {
                     if (state.isSubmitting) {
                         CircularProgressIndicator(
@@ -566,43 +572,51 @@ private fun EndTermReview(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SummaryStatsCard(state: EndTermUiState) {
-    AuroraSurface(
+    val ink = AuroraOnPrism
+    AuroraCard(
         modifier = Modifier.fillMaxWidth(),
         shape = TermChinDesign.CardShape,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        tone = AuroraTone.Prism,
+        contentPadding = PaddingValues(18.dp)
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(18.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    Icons.Default.Flag,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(TermChinDesign.IconMd)
-                )
-                TermStat(label = "درس", value = state.courses.size)
-                TermStat(label = "واحد کل", value = state.totalCredits)
-                TermStat(label = "واحد گذرانده", value = state.passedCredits)
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Default.Flag,
+                        contentDescription = null,
+                        tint = ink,
+                        modifier = Modifier.size(TermChinDesign.IconMd)
+                    )
+                }
+                TermStat(label = "درس", value = state.courses.size, ink = ink)
+                TermStat(label = "واحد کل", value = state.totalCredits, ink = ink)
+                TermStat(label = "واحد گذرانده", value = state.passedCredits, ink = ink)
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 TermCourseStatus.values().forEach { status ->
                     AuroraSurface(
                         shape = TermChinDesign.PillShape,
-                        color = statusColor(status).copy(alpha = 0.14f)
+                        color = Color.White.copy(alpha = 0.16f),
+                        border = null
                     ) {
                         Text(
                             text = "${status.titleFa}: ${JalaliDate.toFaDigits(state.countOf(status))}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = statusColor(status),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = ink,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }
@@ -613,19 +627,17 @@ private fun SummaryStatsCard(state: EndTermUiState) {
 }
 
 @Composable
-private fun TermStat(label: String, value: Int) {
-    Row(verticalAlignment = Alignment.Bottom) {
+private fun TermStat(label: String, value: Int, ink: Color) {
+    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
         Text(
             text = JalaliDate.toFaDigits(value),
-            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-            color = MaterialTheme.colorScheme.onSurface
+            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+            color = ink
         )
-        Spacer(modifier = Modifier.width(3.dp))
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 2.dp)
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = ink.copy(alpha = 0.85f)
         )
     }
 }
@@ -633,14 +645,18 @@ private fun TermStat(label: String, value: Int) {
 @Composable
 private fun ReviewCourseRow(course: EndTermCourseItem) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(TermChinDesign.RowShape)
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = course.name,
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -706,22 +722,21 @@ private fun EndTermSuccess(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(modifier = Modifier.height(14.dp))
-        AuroraSurface(
+        AuroraCard(
             modifier = Modifier.fillMaxWidth(),
             shape = TermChinDesign.CardShape,
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            tone = AuroraTone.Glass,
+            contentPadding = PaddingValues(16.dp)
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(18.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TermStat(label = "درس", value = state.archivedCourseCount)
-                TermStat(label = "پاس‌شده", value = state.archivedPassedCount)
-                TermStat(label = "واحد گذرانده", value = state.archivedPassedCredits)
+                val ink = MaterialTheme.colorScheme.onSurface
+                TermStat(label = "درس", value = state.archivedCourseCount, ink = ink)
+                TermStat(label = "پاس‌شده", value = state.archivedPassedCount, ink = ink)
+                TermStat(label = "واحد گذرانده", value = state.archivedPassedCredits, ink = ink)
             }
         }
         Spacer(modifier = Modifier.height(18.dp))
@@ -731,7 +746,7 @@ private fun EndTermSuccess(
                 .fillMaxWidth()
                 .height(TermChinDesign.PrimaryButtonHeight)
                 .testTag("end_term_start_new_button"),
-            shape = TermChinDesign.ControlShape
+            shape = TermChinDesign.PillShape
         ) { Text("شروع ترم جدید", fontWeight = FontWeight.Bold) }
         Spacer(modifier = Modifier.height(8.dp))
         OutlinedButton(
@@ -739,8 +754,8 @@ private fun EndTermSuccess(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(TermChinDesign.PrimaryButtonHeight),
-            shape = TermChinDesign.ControlShape
-        ) { Text("مشاهده سوابق تحصیلی") }
+            shape = TermChinDesign.PillShape
+        ) { Text("مشاهده سوابق تحصیلی", fontWeight = FontWeight.Bold) }
         TextButton(onClick = onHome) { Text("بازگشت به خانه") }
         Text(
             "اطلاعات و برنامهٔ ترم قبلی حفظ شده است.",
@@ -770,6 +785,8 @@ internal fun TermPageHeader(
             onClick = onBack,
             modifier = Modifier
                 .size(TermChinDesign.MinTouchHeight)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
                 .then(if (backTestTag != null) Modifier.testTag(backTestTag) else Modifier)
         ) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = backDescription)

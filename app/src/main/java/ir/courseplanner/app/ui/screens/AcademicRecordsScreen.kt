@@ -1,5 +1,7 @@
 package ir.courseplanner.app.ui.screens
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -46,7 +48,10 @@ import ir.courseplanner.app.ui.AppDestination
 import ir.courseplanner.app.ui.CoursePlannerViewModel
 import ir.courseplanner.app.ui.presentation.records.AcademicRecordsEvent
 import ir.courseplanner.app.ui.presentation.records.AcademicRecordsUiState
+import ir.courseplanner.app.ui.theme.AuroraCard
+import ir.courseplanner.app.ui.theme.AuroraOnPrism
 import ir.courseplanner.app.ui.theme.AuroraSurface
+import ir.courseplanner.app.ui.theme.AuroraTone
 import ir.courseplanner.app.ui.theme.TermChinDesign
 import ir.courseplanner.app.util.JalaliDate
 
@@ -117,46 +122,51 @@ private fun RecordsSummaryCard(
     courseCount: Int,
     passedCredits: Int
 ) {
-    AuroraSurface(
+    val ink = AuroraOnPrism
+    AuroraCard(
         modifier = Modifier.fillMaxWidth(),
         shape = TermChinDesign.CardShape,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        tone = AuroraTone.Prism,
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp)
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(18.dp),
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                Icons.Default.History,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(TermChinDesign.IconMd)
-            )
-            RecordStat(label = "ترم", value = termCount)
-            RecordStat(label = "درس", value = courseCount)
-            RecordStat(label = "واحد گذرانده", value = passedCredits)
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Default.History,
+                    contentDescription = null,
+                    tint = ink,
+                    modifier = Modifier.size(TermChinDesign.IconMd)
+                )
+            }
+            RecordStat(label = "ترم", value = termCount, ink = ink)
+            RecordStat(label = "درس", value = courseCount, ink = ink)
+            RecordStat(label = "واحد گذرانده", value = passedCredits, ink = ink)
         }
     }
 }
 
 @Composable
-private fun RecordStat(label: String, value: Int) {
-    Row(verticalAlignment = Alignment.Bottom) {
+private fun RecordStat(label: String, value: Int, ink: Color) {
+    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
         Text(
             text = JalaliDate.toFaDigits(value),
-            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-            color = MaterialTheme.colorScheme.onSurface
+            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+            color = ink
         )
-        Spacer(modifier = Modifier.width(3.dp))
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 2.dp)
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = ink.copy(alpha = 0.85f)
         )
     }
 }
@@ -168,33 +178,33 @@ private fun AcademicTermCard(
 ) {
     var expanded by remember(term.term.id) { mutableStateOf(initiallyExpanded) }
 
-    AuroraSurface(
+    AuroraCard(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("academic_term_${term.term.id}"),
         shape = TermChinDesign.CardShape,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        tone = AuroraTone.Glass,
+        contentPadding = PaddingValues(0.dp)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { expanded = !expanded }
-                    .padding(14.dp),
+                    .padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
                         .size(TermChinDesign.CourseAvatarSize)
                         .clip(TermChinDesign.ControlShape)
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                        .background(MaterialTheme.colorScheme.primaryContainer),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         Icons.Default.School,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.size(TermChinDesign.IconMd)
                     )
                 }
@@ -202,7 +212,7 @@ private fun AcademicTermCard(
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = term.term.name,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
@@ -240,7 +250,7 @@ private fun AcademicTermCard(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     ArchivedCourseRowHeader()
@@ -286,7 +296,10 @@ private fun ArchivedCourseRow(archived: ArchivedCourseWithSessions) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("archived_course_${course.id}"),
+            .testTag("archived_course_${course.id}")
+            .clip(TermChinDesign.RowShape)
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         Row(
@@ -378,18 +391,16 @@ private fun ArchivedCourseRow(archived: ArchivedCourseWithSessions) {
 
 @Composable
 private fun EmptyRecords() {
-    AuroraSurface(
+    AuroraCard(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 20.dp),
+            .padding(top = 12.dp),
         shape = TermChinDesign.CardShape,
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+        tone = AuroraTone.Glass,
+        contentPadding = PaddingValues(24.dp)
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(24.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {

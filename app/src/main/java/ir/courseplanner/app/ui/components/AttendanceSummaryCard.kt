@@ -84,15 +84,9 @@ fun AttendanceSummaryCard(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                AuroraIconBadge(
-                    icon = Icons.Default.EventAvailable,
-                    contentDescription = null,
-                    size = 30.dp,
-                )
-                Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = "حضور و غیاب",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     modifier = Modifier.weight(1f)
                 )
                 Text(
@@ -106,7 +100,7 @@ fun AttendanceSummaryCard(
                         contentDescription = "باز کردن حضور و غیاب",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
-                            .padding(start = 4.dp)
+                            .padding(start = 2.dp)
                             .size(18.dp)
                     )
                 }
@@ -129,11 +123,7 @@ fun AttendanceSummaryCard(
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(TermChinDesign.MicroShape)
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f))
-                    .padding(8.dp)
+                modifier = Modifier.fillMaxWidth()
             )
         }
     }
@@ -155,7 +145,7 @@ private fun CourseAbsenceRow(
     ) {
         Text(
             text = name,
-            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f),
             maxLines = 1,
@@ -163,7 +153,9 @@ private fun CourseAbsenceRow(
         )
         AbsencePill(
             value = absenceCount,
-            color = if (atLimit) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+            color = if (atLimit) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+            container = if (atLimit) MaterialTheme.colorScheme.errorContainer
+            else MaterialTheme.colorScheme.surfaceVariant
         )
         if (atLimit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -190,24 +182,28 @@ private fun CourseAbsenceRow(
 }
 
 @Composable
-private fun AbsencePill(value: Int, color: androidx.compose.ui.graphics.Color) {
+private fun AbsencePill(
+    value: Int,
+    color: androidx.compose.ui.graphics.Color,
+    container: androidx.compose.ui.graphics.Color
+) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .clip(CircleShape)
-            .background(color.copy(alpha = 0.10f))
-            .padding(horizontal = 6.dp, vertical = 2.dp)
+            .background(container)
+            .padding(horizontal = 8.dp, vertical = 3.dp)
     ) {
         Text(
             text = "غیبت",
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
             color = color,
             maxLines = 1
         )
-        Spacer(modifier = Modifier.width(3.dp))
+        Spacer(modifier = Modifier.width(4.dp))
         Text(
             text = JalaliDate.toFaDigits(value),
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.sp),
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.5.sp),
             color = color,
             maxLines = 1
         )

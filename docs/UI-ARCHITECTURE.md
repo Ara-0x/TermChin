@@ -45,6 +45,33 @@ the hero/dashboard cards. `Theme.kt` wires `TermChinShapes` so components share
 the shape scale (`CardShape`, `RowShape`, `ControlShape`, `ChipShape`,
 `MicroShape`, `PillShape`).
 
+### v3 "Lumen" refresh
+
+The current visual pass tightens Aurora into a premium dark-plum / charcoal
+look with a soft pink → magenta → violet hero gradient:
+
+- `AuroraTone.Prism` is the gradient hero treatment (`lumenHeroBrush`), with
+  `AuroraOnPrism` white ink propagated via `LocalContentColor`. It is used for
+  the main Home `OverviewCard`, planner results and summary heroes.
+- `AuroraTone.Glass` renders an opaque surface with a soft light shadow (or a
+  dark vertical highlight wash) and a gradient hairline border; `AuroraCard`
+  enforces the correct ink per tone. `Accent`, `Danger` and `Quiet` remain
+  borderless tonal fills.
+- `Modifier.lumenCanvas()` paints the charcoal/plum page backdrop behind
+  scrolling screens.
+- Shape tokens grew for a softer feel (Card 24 dp, Hero 28 dp, Row 16 dp,
+  Pill fully rounded). The bottom bar is a floating glass capsule, dialogs and
+  sheets use 28 dp shapes with `surfaceContainerHigh`, and section headers use
+  icon tiles with ExtraBold titles.
+- Typography uses static Vazirmatn weights (Regular → ExtraBold) from
+  `Type.kt` for sharper hierarchy.
+- The Home hero includes a **Semester Timeline Progress** panel computed from
+  `AppPreferences.semesterStartEpochDay` and today's Jalali date over a 16-week
+  (112-day) semester: animated ring + bar, week X of 16, elapsed/remaining
+  weeks and days, start/end dates, before-start countdown, completed state and
+  a "not configured" state linking to Settings. The pure calculation lives in
+  `HomeDashboard.kt` (`semesterTimeline(...)`) and is unit-tested.
+
 ### Migration rule
 
 Screens should not build raw `Surface`/`Card` cards anymore. Use `AuroraSurface`

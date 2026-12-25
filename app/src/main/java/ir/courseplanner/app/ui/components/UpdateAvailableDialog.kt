@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -55,7 +56,9 @@ import ir.courseplanner.app.update.UpdateFailure
 import ir.courseplanner.app.util.JalaliDate
 import java.util.Locale
 import kotlin.math.roundToInt
+import ir.courseplanner.app.ui.theme.AuroraCard
 import ir.courseplanner.app.ui.theme.AuroraSurface
+import ir.courseplanner.app.ui.theme.AuroraTone
 
 /**
  * One-shot "a new version exists" prompt, shown at most once per released version.
@@ -136,21 +139,16 @@ internal fun UpdateDialogContent(
     // buttons off a short screen or a large font scale.
     val maxCardHeight = (LocalConfiguration.current.screenHeightDp * 0.86f).dp
 
-    AuroraSurface(
+    AuroraCard(
         modifier = modifier
             .fillMaxWidth()
             .widthIn(max = 460.dp)
             .padding(horizontal = 20.dp)
             .heightIn(max = maxCardHeight)
             .testTag("update_dialog"),
-        // The palette's own surface, not the library's default container tint:
-        // a dialog is a card, and cards here are surface + hairline border.
         shape = TermChinDesign.HeroShape,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
-        )
+        tone = AuroraTone.Glass,
+        contentPadding = PaddingValues(0.dp)
     ) {
         Column(
             modifier = Modifier
@@ -176,8 +174,8 @@ internal fun UpdateDialogContent(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "نسخهٔ جدید آماده است",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
@@ -192,7 +190,8 @@ internal fun UpdateDialogContent(
 
             AuroraSurface(
                 shape = TermChinDesign.RowShape,
-                color = MaterialTheme.colorScheme.surfaceVariant,
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                border = null,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -315,7 +314,7 @@ private fun IdleActions(
     Spacer(modifier = Modifier.height(14.dp))
     Button(
         onClick = onDownload,
-        shape = TermChinDesign.ControlShape,
+        shape = TermChinDesign.PillShape,
         modifier = Modifier
             .fillMaxWidth()
             .height(TermChinDesign.PrimaryButtonHeight)

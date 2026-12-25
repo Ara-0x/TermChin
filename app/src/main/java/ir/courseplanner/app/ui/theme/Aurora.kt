@@ -31,8 +31,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -41,289 +42,312 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * Aurora visual language: a soft, deep, light-driven design system layered on
- * top of the existing Material 3 palettes.
+ * TermChin "Lumen" design system.
  *
- * Principles:
- *  - The page is an atmosphere, not a flat rectangle: the canvas carries three
- *    very low-alpha radial blooms (primary / secondary / tertiary) over a
- *    vertical base. The accent identity of the selected palette is visible
- *    everywhere without tinting text or chrome.
- *  - Surfaces are "glass": translucent fills that let the atmosphere show
- *    through, a one-pixel gradient border that catches light at the top, and
- *    one restrained shadow step. Hierarchy comes from tone, not heavy shadows.
- *  - Contrast is never delegated to the atmosphere: text and icons always use
- *    the palette's own Material roles (onSurface / onPrimaryContainer / ...),
- *    which AppThemePaletteTest already guards for WCAG AA.
- *  - Motion is calm and short: cards settle with a small lift, selection slides
- *    without bounce, gradients are static (no endless shimmer or pulse).
+ * A focused, premium academic workspace built from three layers:
+ *
+ *  - **Canvas** — a quiet sheet with two barely-there ambient washes
+ *    ([lumenCanvas]). Screen chrome stays out of the way so content leads.
+ *  - **Glass paper** — the default card: opaque `surface`, a soft ambient
+ *    shadow in light mode, a hairline edge and (in dark mode) a translucent
+ *    top-light highlight so surfaces read as layered glass instead of grey
+ *    boxes. Colour never fills a whole card by default.
+ *  - **Prism hero** — the single gradient focal card per screen
+ *    ([AuroraTone.Prism]) driven by the active palette's primary → tertiary
+ *    stops, with white ink and translucent glass chips. One per screen, used
+ *    for the semester overview, so it stays special.
+ *
+ * Nested rows inside a card use flat tonal fills (`surfaceVariant`,
+ * `primaryContainer`) without borders, so a card never looks like a stack of
+ * outlined boxes. Names from earlier iterations stay as aliases so callers,
+ * tests and screenshot harnesses keep compiling.
  */
 object AuroraTokens {
-    val CardShadow: Dp = 10.dp
-    val GlassShadow: Dp = 5.dp
+    val CardShadow: Dp = 8.dp
+    val GlassShadow: Dp = 0.dp
     val AccentBarWidth: Dp = 4.dp
-    val BadgeSize: Dp = 34.dp
+    val BadgeSize: Dp = 38.dp
+    /** Width of the short accent rule that marks editorial headers. */
+    val RuleWidth: Dp = 20.dp
+    val RuleHeight: Dp = 4.dp
 }
 
-/** Semantic surface tones used by [AuroraCard]. */
+/** Semantic block tones used by [AuroraCard] and [AuroraSurface]. */
 enum class AuroraTone {
-    /** Default translucent card for content sections. */
+    /** Glass paper card: `surface` + hairline + soft ambient shadow. Default. */
     Glass,
 
-    /** Highlighted hero surface: tinted aurora gradient, stronger glow. */
+    /** Highlighted paper block: same crisp paper, hierarchy comes from layout. */
     Hero,
 
-    /** Secondary emphasis (setup, contextual guidance). */
+    /** Signature gradient card: primary → tertiary prism with white ink. */
+    Prism,
+
+    /** Soft informational block: tinted primary container, no border. */
     Accent,
 
-    /** Error / attention surface; keeps the shared error hue. */
+    /** Error / attention block: shared error container, no border. */
     Danger,
 
-    /** Very quiet surface for low-emphasis rows. */
+    /** Quiet inset block: surfaceVariant, no border. */
     Quiet,
 }
 
+/** True when the active palette renders a dark surface. */
+@Composable
+fun isLumenDark(): Boolean = MaterialTheme.colorScheme.background.luminance() < 0.5f
+
 /**
- * Full-screen atmospheric backdrop. Draws one vertical base plus three radial
- * blooms so the screen has depth without a busy mesh or image asset. Works in
- * every palette and both modes, and is cheap (single draw pass, no blur).
+ * Signature gradient for [AuroraTone.Prism]. In light mode it runs across the
+ * palette's primary and tertiary accent (both dark enough to carry white ink);
+ * in dark mode it runs across the deep accent containers, giving a jewel-toned
+ * panel that stays readable with white ink in every palette.
  */
+@Composable
+fun lumenHeroBrush(): Brush {
+    val scheme = MaterialTheme.colorScheme
+    return if (isLumenDark()) {
+        val start = scheme.primaryContainer
+        val end = scheme.tertiaryContainer
+        Brush.linearGradient(
+            colors = listOf(
+                start,
+                lerp(start, end, 0.5f),
+                end,
+            ),
+            start = Offset.Zero,
+            end = Offset.Infinite,
+        )
+    } else {
+        val start = scheme.primary
+        val end = scheme.tertiary
+        Brush.linearGradient(
+            colors = listOf(
+                lerp(start, Color.Black, 0.10f),
+                lerp(start, end, 0.5f),
+                lerp(end, Color.Black, 0.10f),
+            ),
+            start = Offset.Zero,
+            end = Offset.Infinite,
+        )
+    }
+}
+
+/** Ink colour used on [AuroraTone.Prism] surfaces: always white. */
+val AuroraOnPrism: Color = Color.White
+
+/**
+ * Ambient canvas: the palette background with two very soft radial washes
+ * (primary in the top-start corner, tertiary in the bottom-end) that lend the
+ * dark theme its layered depth and keep the light theme from feeling flat.
+ */
+@Composable
+fun Modifier.lumenCanvas(): Modifier {
+    val scheme = MaterialTheme.colorScheme
+    val dark = isLumenDark()
+    val primary = scheme.primary
+    val tertiary = scheme.tertiary
+    val base = scheme.background
+    val primaryAlpha = if (dark) 0.16f else 0.09f
+    val tertiaryAlpha = if (dark) 0.12f else 0.07f
+    return this
+        .background(base)
+        .drawBehind {
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(primary.copy(alpha = primaryAlpha), Color.Transparent),
+                    center = Offset(size.width * 0.08f, size.height * 0.04f),
+                    radius = size.width * 0.95f,
+                )
+            )
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(tertiary.copy(alpha = tertiaryAlpha), Color.Transparent),
+                    center = Offset(size.width * 0.96f, size.height * 0.34f),
+                    radius = size.width * 0.85f,
+                )
+            )
+        }
+}
+
+/** Flat page canvas with the ambient washes. */
 @Composable
 fun AuroraBackground(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val scheme = MaterialTheme.colorScheme
-    val dark = isDarkTheme()
-    val primary = scheme.primary
-    val secondary = scheme.secondary
-    val tertiary = scheme.tertiary
-    val background = scheme.background
-    val topColor = if (dark) lerp(background, primary, 0.10f) else lerp(background, Color.White, 0.55f)
-    val bottomColor = if (dark) lerp(background, tertiary, 0.06f) else lerp(background, scheme.primaryContainer, 0.16f)
-    val primaryAlpha = if (dark) 0.22f else 0.13f
-    val tertiaryAlpha = if (dark) 0.17f else 0.10f
-    val secondaryAlpha = if (dark) 0.12f else 0.06f
-
     Box(
-        modifier = modifier.drawBehind {
-            drawRect(brush = Brush.verticalGradient(listOf(topColor, background, bottomColor)))
-            drawAuroraBloom(
-                color = primary,
-                center = Offset(size.width * 0.12f, size.height * 0.05f),
-                radius = size.width * 0.90f,
-                alpha = primaryAlpha,
-            )
-            drawAuroraBloom(
-                color = tertiary,
-                center = Offset(size.width * 0.98f, size.height * 0.24f),
-                radius = size.width * 0.82f,
-                alpha = tertiaryAlpha,
-            )
-            drawAuroraBloom(
-                color = secondary,
-                center = Offset(size.width * 0.46f, size.height * 0.78f),
-                radius = size.width * 1.05f,
-                alpha = secondaryAlpha,
-            )
-        },
+        modifier = modifier.lumenCanvas(),
         content = content,
     )
 }
 
-private fun DrawScope.drawAuroraBloom(
-    color: Color,
-    center: Offset,
-    radius: Float,
-    alpha: Float,
-) {
-    drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(
-                color.copy(alpha = alpha),
-                color.copy(alpha = alpha * 0.42f),
-                color.copy(alpha = 0f),
-            ),
-            center = center,
-            radius = radius,
-        ),
-        radius = radius,
-        center = center,
-    )
-}
-
-/** Gradient stroke used for selected controls, rails and progress fills. */
+/** Accent fill used for progress bars, rails and selection markers. */
 @Composable
 fun auroraAccentBrush(): Brush {
     val scheme = MaterialTheme.colorScheme
-    return remember(scheme.primary, scheme.secondary, scheme.tertiary) {
-        Brush.linearGradient(listOf(scheme.primary, scheme.tertiary, scheme.secondary))
+    val primary = scheme.primary
+    val tertiary = scheme.tertiary
+    return remember(primary, tertiary) {
+        Brush.linearGradient(listOf(primary, lerp(primary, tertiary, 0.65f)))
     }
 }
 
-/** Soft glow wash for icon badges and floating controls. */
+/** Flat quiet wash for icon tiles and decorative fills. */
 @Composable
 fun auroraSoftBrush(): Brush {
-    val scheme = MaterialTheme.colorScheme
-    return remember(scheme.primary, scheme.tertiary) {
-        Brush.linearGradient(
-            listOf(
-                scheme.primary.copy(alpha = 0.20f),
-                scheme.tertiary.copy(alpha = 0.14f),
-            )
-        )
-    }
+    val quiet = MaterialTheme.colorScheme.surfaceVariant
+    return remember(quiet) { SolidColor(quiet) }
 }
 
 /**
- * The shared card surface for the whole app. Replaces flat Material surfaces
- * with a translucent, gradient-bordered glass panel that sits on top of
- * [AuroraBackground]. The content receives the normal BoxScope and padding.
+ * The shared glass-paper card: opaque fill, hairline edge, soft ambient shadow
+ * in light mode and a top-light gradient highlight in dark mode. [AuroraTone.Prism]
+ * switches to the signature gradient hero with white ink.
  */
 @Composable
 fun AuroraCard(
     modifier: Modifier = Modifier,
     shape: Shape = TermChinDesign.CardShape,
     tone: AuroraTone = AuroraTone.Glass,
-    contentPadding: PaddingValues = PaddingValues(14.dp),
+    contentPadding: PaddingValues = PaddingValues(16.dp),
     content: @Composable BoxScope.() -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val dark = isDarkTheme()
-    val primary = scheme.primary
-    val secondary = scheme.secondary
-    val tertiary = scheme.tertiary
-    val surface = scheme.surface
+    val dark = isLumenDark()
+    val ink = when (tone) {
+        AuroraTone.Prism -> AuroraOnPrism
+        AuroraTone.Accent -> scheme.onPrimaryContainer
+        AuroraTone.Danger -> scheme.onErrorContainer
+        else -> scheme.onSurface
+    }
+    CompositionLocalProvider(LocalContentColor provides ink) {
+        AuroraCardBody(
+            modifier = modifier,
+            shape = shape,
+            tone = tone,
+            contentPadding = contentPadding,
+            scheme = scheme,
+            dark = dark,
+            content = content,
+        )
+    }
+}
 
-    val fill: Brush
-    val borderBrush: Brush
-    val elevation: Dp
-
+@Composable
+private fun AuroraCardBody(
+    modifier: Modifier,
+    shape: Shape,
+    tone: AuroraTone,
+    contentPadding: PaddingValues,
+    scheme: androidx.compose.material3.ColorScheme,
+    dark: Boolean,
+    content: @Composable BoxScope.() -> Unit,
+) {
     when (tone) {
-        AuroraTone.Glass -> {
-            val top = surface.copy(alpha = if (dark) 0.80f else 0.86f)
-            val bottom = lerp(surface, scheme.primaryContainer, if (dark) 0.07f else 0.11f)
-                .copy(alpha = if (dark) 0.72f else 0.80f)
-            fill = Brush.verticalGradient(listOf(top, bottom))
-            borderBrush = Brush.linearGradient(
-                listOf(
-                    Color.White.copy(alpha = if (dark) 0.16f else 0.90f),
-                    scheme.outlineVariant.copy(alpha = if (dark) 0.45f else 0.55f),
-                    primary.copy(alpha = if (dark) 0.20f else 0.16f),
-                )
-            )
-            elevation = AuroraTokens.GlassShadow
-        }
-
-        AuroraTone.Hero -> {
-            val start = lerp(surface, scheme.primaryContainer, if (dark) 0.64f else 0.74f)
-                .copy(alpha = if (dark) 0.90f else 0.92f)
-            val middle = lerp(surface, scheme.secondaryContainer, if (dark) 0.22f else 0.30f)
-                .copy(alpha = if (dark) 0.84f else 0.88f)
-            val end = lerp(surface, scheme.tertiaryContainer, if (dark) 0.20f else 0.24f)
-                .copy(alpha = if (dark) 0.82f else 0.86f)
-            fill = Brush.linearGradient(listOf(start, middle, end))
-            borderBrush = Brush.linearGradient(
-                listOf(
-                    primary.copy(alpha = if (dark) 0.45f else 0.30f),
-                    Color.White.copy(alpha = if (dark) 0.18f else 0.75f),
-                    tertiary.copy(alpha = if (dark) 0.34f else 0.22f),
-                )
-            )
-            elevation = AuroraTokens.CardShadow
-        }
-
-        AuroraTone.Accent -> {
-            val top = lerp(surface, scheme.secondaryContainer, if (dark) 0.24f else 0.42f)
-                .copy(alpha = if (dark) 0.86f else 0.90f)
-            val bottom = lerp(surface, scheme.secondaryContainer, if (dark) 0.10f else 0.18f)
-                .copy(alpha = if (dark) 0.78f else 0.84f)
-            fill = Brush.verticalGradient(listOf(top, bottom))
-            borderBrush = Brush.linearGradient(
-                listOf(
-                    secondary.copy(alpha = if (dark) 0.38f else 0.28f),
-                    scheme.outlineVariant.copy(alpha = if (dark) 0.42f else 0.50f),
-                    primary.copy(alpha = if (dark) 0.22f else 0.16f),
-                )
-            )
-            elevation = AuroraTokens.GlassShadow
-        }
-
-        AuroraTone.Danger -> {
-            val top = scheme.tinted(scheme.errorContainer, if (dark) 0.62f else 0.72f)
-                .copy(alpha = if (dark) 0.86f else 0.90f)
-            val bottom = surface.copy(alpha = if (dark) 0.76f else 0.84f)
-            fill = Brush.verticalGradient(listOf(top, bottom))
-            borderBrush = Brush.linearGradient(
-                listOf(
-                    scheme.error.copy(alpha = if (dark) 0.50f else 0.36f),
-                    scheme.outlineVariant.copy(alpha = 0.40f),
-                )
-            )
-            elevation = AuroraTokens.GlassShadow
-        }
-
-        AuroraTone.Quiet -> {
-            fill = Brush.verticalGradient(
-                listOf(
-                    surface.copy(alpha = if (dark) 0.52f else 0.62f),
-                    surface.copy(alpha = if (dark) 0.42f else 0.52f),
-                )
-            )
-            borderBrush = Brush.linearGradient(
-                listOf(
-                    Color.White.copy(alpha = if (dark) 0.10f else 0.55f),
-                    scheme.outlineVariant.copy(alpha = 0.32f),
-                )
-            )
-            elevation = 0.dp
-        }
-    }
-
-    val glowColor = if (tone == AuroraTone.Hero) primary else tertiary
-    val glowAlpha = when (tone) {
-        AuroraTone.Hero -> if (dark) 0.16f else 0.10f
-        AuroraTone.Glass -> if (dark) 0.035f else 0.025f
-        else -> 0f
-    }
-
-    Box(
-        modifier = modifier
-            .shadow(
-                elevation = elevation,
-                shape = shape,
-                clip = false,
-                ambientColor = primary.copy(alpha = if (dark) 0.20f else 0.14f),
-                spotColor = primary.copy(alpha = if (dark) 0.18f else 0.10f),
-            )
-            .clip(shape)
-            .drawBehind {
-                drawRect(brush = fill)
-                if (glowAlpha > 0f) {
-                    drawAuroraBloom(
-                        color = glowColor,
-                        center = Offset(size.width * 0.88f, size.height * 0.04f),
-                        radius = size.width * 0.72f,
-                        alpha = glowAlpha,
+        AuroraTone.Prism -> {
+            Box(
+                modifier = modifier
+                    .shadow(
+                        elevation = if (dark) 0.dp else 14.dp,
+                        shape = shape,
+                        clip = false,
+                        ambientColor = scheme.primary.copy(alpha = 0.35f),
+                        spotColor = scheme.tertiary.copy(alpha = 0.25f),
                     )
-                }
+                    .clip(shape)
+                    .background(lumenHeroBrush())
+                    .border(
+                        width = 1.dp,
+                        brush = Brush.linearGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.34f),
+                                Color.White.copy(alpha = 0.06f),
+                                Color.Black.copy(alpha = 0.20f),
+                            )
+                        ),
+                        shape = shape,
+                    )
+                    .padding(contentPadding),
+                content = content,
+            )
+        }
+        AuroraTone.Glass, AuroraTone.Hero -> {
+            val paperModifier = if (dark) {
+                Modifier
+                    .clip(shape)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                lerp(scheme.surface, Color.White, 0.045f),
+                                scheme.surface,
+                            )
+                        )
+                    )
+                    .border(
+                        width = 1.dp,
+                        brush = Brush.linearGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.14f),
+                                scheme.outlineVariant.copy(alpha = 0.85f),
+                                Color.Black.copy(alpha = 0.25f),
+                            )
+                        ),
+                        shape = shape,
+                    )
+            } else {
+                Modifier
+                    .shadow(
+                        elevation = AuroraTokens.CardShadow,
+                        shape = shape,
+                        clip = false,
+                        ambientColor = scheme.primary.copy(alpha = 0.12f),
+                        spotColor = Color.Black.copy(alpha = 0.10f),
+                    )
+                    .clip(shape)
+                    .background(scheme.surface)
+                    .border(BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.75f)), shape)
             }
-            .border(BorderStroke(1.dp, borderBrush), shape)
-            .padding(contentPadding),
-        content = content,
-    )
+            Box(
+                modifier = modifier.then(paperModifier).padding(contentPadding),
+                content = content,
+            )
+        }
+        AuroraTone.Accent -> {
+            Box(
+                modifier = modifier
+                    .clip(shape)
+                    .background(scheme.primaryContainer)
+                    .padding(contentPadding),
+                content = content,
+            )
+        }
+        AuroraTone.Danger -> {
+            Box(
+                modifier = modifier
+                    .clip(shape)
+                    .background(scheme.errorContainer)
+                    .border(1.dp, scheme.error.copy(alpha = 0.18f), shape)
+                    .padding(contentPadding),
+                content = content,
+            )
+        }
+        AuroraTone.Quiet -> {
+            Box(
+                modifier = modifier
+                    .clip(shape)
+                    .background(scheme.surfaceVariant)
+                    .padding(contentPadding),
+                content = content,
+            )
+        }
+    }
 }
 
 /**
- * Migration-friendly glass surface for screens that still speak in Material
- * `Surface` terms.
- *
- * Any full-card shape ([TermChinDesign.CardShape], [TermChinDesign.HeroShape],
- * [TermChinDesign.PlannerShape]) is rendered as an Aurora glass panel: softly
- * tinted vertical gradient, light-catching gradient border and a restrained
- * accent-tinted shadow. Compacts (chips, pills, rows, inputs) are delegated to
- * the stock Material [Surface] untouched, so a screen can adopt the language by
- * changing one call name without redesigning its internal controls.
+ * Glass surface. Paper fills (surface / background) get one hairline edge
+ * automatically; tinted tonal fills stay borderless so nested blocks never
+ * double their outlines.
  */
 @Composable
 fun AuroraSurface(
@@ -336,27 +360,14 @@ fun AuroraSurface(
     border: BorderStroke? = null,
     content: @Composable () -> Unit,
 ) {
-    if (!isCardShape(shape)) {
-        Surface(
-            modifier = modifier,
-            shape = shape,
-            color = color,
-            contentColor = contentColor,
-            tonalElevation = tonalElevation,
-            shadowElevation = shadowElevation,
-            border = border,
-            content = content,
-        )
-        return
-    }
-    AuroraGlassBox(
+    Surface(
         modifier = modifier,
         shape = shape,
         color = color,
         contentColor = contentColor,
-        border = border,
-        onClick = null,
-        enabled = true,
+        tonalElevation = tonalElevation,
+        shadowElevation = shadowElevation,
+        border = border ?: defaultHairline(color),
         content = content,
     )
 }
@@ -375,7 +386,7 @@ fun AuroraSurface(
     interactionSource: MutableInteractionSource? = null,
     content: @Composable () -> Unit,
 ) {
-    if (!isCardShape(shape)) {
+    if (interactionSource != null) {
         Surface(
             onClick = onClick,
             modifier = modifier,
@@ -385,94 +396,38 @@ fun AuroraSurface(
             contentColor = contentColor,
             tonalElevation = tonalElevation,
             shadowElevation = shadowElevation,
-            border = border,
+            border = border ?: defaultHairline(color),
             interactionSource = interactionSource,
             content = content,
         )
-        return
-    }
-    AuroraGlassBox(
-        modifier = modifier,
-        shape = shape,
-        color = color,
-        contentColor = contentColor,
-        border = border,
-        onClick = onClick,
-        enabled = enabled,
-        content = content,
-    )
-}
-
-private fun isCardShape(shape: Shape): Boolean =
-    shape == TermChinDesign.CardShape ||
-        shape == TermChinDesign.HeroShape ||
-        shape == TermChinDesign.PlannerShape
-
-@Composable
-private fun AuroraGlassBox(
-    modifier: Modifier,
-    shape: Shape,
-    color: Color,
-    contentColor: Color,
-    border: BorderStroke?,
-    onClick: (() -> Unit)?,
-    enabled: Boolean,
-    content: @Composable () -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val dark = isDarkTheme()
-    val surface = scheme.surface
-    val neutral = color == surface || color == scheme.background || color == Color.Unspecified
-
-    val top: Color
-    val bottom: Color
-    if (neutral) {
-        top = surface.copy(alpha = if (dark) 0.82f else 0.88f)
-        bottom = lerp(surface, scheme.primaryContainer, if (dark) 0.08f else 0.12f)
-            .copy(alpha = if (dark) 0.74f else 0.82f)
     } else {
-        top = lerp(surface, color, 0.55f).copy(alpha = if (dark) 0.86f else 0.92f)
-        bottom = lerp(surface, color, 0.28f).copy(alpha = if (dark) 0.80f else 0.88f)
-    }
-
-    val glassBorder = BorderStroke(
-        width = 1.dp,
-        brush = Brush.linearGradient(
-            listOf(
-                Color.White.copy(alpha = if (dark) 0.16f else 0.90f),
-                scheme.outlineVariant.copy(alpha = if (dark) 0.42f else 0.52f),
-                scheme.primary.copy(alpha = if (dark) 0.22f else 0.16f),
-            )
-        ),
-    )
-    // A caller-provided border (selected card, error state) is semantic and
-    // kept verbatim; every plain card gets the light-catching glass edge.
-    val effectiveBorder = border ?: glassBorder
-
-    val resolvedContent = if (contentColor == Color.Unspecified) LocalContentColor.current else contentColor
-    var boxModifier = modifier
-        .shadow(
-            elevation = AuroraTokens.CardShadow,
+        Surface(
+            onClick = onClick,
+            modifier = modifier,
+            enabled = enabled,
             shape = shape,
-            clip = false,
-            ambientColor = scheme.primary.copy(alpha = if (dark) 0.20f else 0.13f),
-            spotColor = scheme.primary.copy(alpha = if (dark) 0.18f else 0.10f),
+            color = color,
+            contentColor = contentColor,
+            tonalElevation = tonalElevation,
+            shadowElevation = shadowElevation,
+            border = border ?: defaultHairline(color),
+            content = content,
         )
-        .clip(shape)
-        .background(Brush.verticalGradient(listOf(top, bottom)))
-    if (onClick != null) {
-        boxModifier = boxModifier.clickable(enabled = enabled, onClick = onClick)
-    }
-    boxModifier = boxModifier.border(effectiveBorder, shape)
-
-    Box(modifier = boxModifier) {
-        CompositionLocalProvider(LocalContentColor provides resolvedContent) {
-            content()
-        }
     }
 }
 
-/** Gradient-tinted rounded icon tile used beside section titles and rows. */
+/**
+ * Hairline edge only for paper surfaces (surface / background). Tinted tonal
+ * fills are nested blocks and stay borderless.
+ */
+@Composable
+private fun defaultHairline(color: Color): BorderStroke? {
+    val scheme = MaterialTheme.colorScheme
+    if (color != scheme.surface && color != scheme.background) return null
+    return BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.75f))
+}
+
+/** Soft tinted rounded icon tile used beside section titles and rows. */
 @Composable
 fun AuroraIconBadge(
     icon: ImageVector,
@@ -482,27 +437,28 @@ fun AuroraIconBadge(
     tint: Color = MaterialTheme.colorScheme.primary,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val container = if (tint == scheme.primary || tint == scheme.onPrimary) {
+        scheme.primaryContainer
+    } else {
+        scheme.surfaceVariant
+    }
     Box(
         modifier = modifier
             .size(size)
-            .clip(TermChinDesign.ChipShape)
-            .background(auroraSoftBrush())
-            .border(
-                BorderStroke(1.dp, scheme.primary.copy(alpha = 0.14f)),
-                TermChinDesign.ChipShape,
-            ),
+            .clip(TermChinDesign.ControlShape)
+            .background(container),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = tint,
-            modifier = Modifier.size(size * 0.54f),
+            modifier = Modifier.size(size * 0.5f),
         )
     }
 }
 
-/** Section heading with an aurora icon tile and accessible heading semantics. */
+/** Section heading with a short gradient accent rule and heading semantics. */
 @Composable
 fun AuroraSectionHeader(
     title: String,
@@ -514,7 +470,7 @@ fun AuroraSectionHeader(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AuroraIconBadge(icon = icon, contentDescription = null, tint = tint)
+        StudioRule(color = tint)
         Spacer(modifier = Modifier.width(10.dp))
         Text(
             text = title,
@@ -524,3 +480,84 @@ fun AuroraSectionHeader(
         )
     }
 }
+
+/** Short accent rule used as the editorial kicker beside titles. */
+@Composable
+fun StudioRule(
+    modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.primary,
+    width: Dp = AuroraTokens.RuleWidth,
+    height: Dp = AuroraTokens.RuleHeight,
+) {
+    val brush = remember(color) {
+        Brush.horizontalGradient(
+            listOf(color, lerp(color, Color.White, 0.35f))
+        )
+    }
+    Box(
+        modifier = modifier
+            .size(width = width, height = height)
+            .clip(TermChinDesign.PillShape)
+            .background(brush)
+    )
+}
+
+/**
+ * Flat nested row surface for content inside a paper card: one step quieter
+ * than the card itself, with no border, so nested rows never double the edge
+ * count.
+ */
+@Composable
+fun StudioRowSurface(
+    modifier: Modifier = Modifier,
+    shape: Shape = TermChinDesign.RowShape,
+    color: Color = MaterialTheme.colorScheme.surfaceVariant,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(color),
+        propagateMinConstraints = false,
+    ) {
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+            content()
+        }
+    }
+}
+
+/** Glass paper card alias for new screen composition. */
+@Composable
+fun StudioCard(
+    modifier: Modifier = Modifier,
+    shape: Shape = TermChinDesign.CardShape,
+    tone: AuroraTone = AuroraTone.Glass,
+    contentPadding: PaddingValues = PaddingValues(16.dp),
+    content: @Composable BoxScope.() -> Unit,
+) = AuroraCard(modifier, shape, tone, contentPadding, content)
+
+/** Compact clickable row used in lists. */
+@Composable
+fun StudioClickableRow(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    shape: Shape = TermChinDesign.RowShape,
+    color: Color = MaterialTheme.colorScheme.surface,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(color)
+            .clickable(enabled = enabled, onClick = onClick)
+    ) {
+        content()
+    }
+}
+
+/** Kept for callers that still check whether a shape is a full card. */
+fun isCardShape(shape: Shape): Boolean =
+    shape == TermChinDesign.CardShape ||
+        shape == TermChinDesign.HeroShape ||
+        shape == TermChinDesign.PlannerShape

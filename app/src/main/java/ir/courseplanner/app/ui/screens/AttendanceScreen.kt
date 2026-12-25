@@ -1,5 +1,7 @@
 package ir.courseplanner.app.ui.screens
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -52,7 +54,10 @@ import ir.courseplanner.app.ui.components.formatEpochDayFa
 import ir.courseplanner.app.ui.components.statusColor
 import ir.courseplanner.app.ui.presentation.attendance.AttendanceEvent
 import ir.courseplanner.app.ui.presentation.attendance.AttendanceUiState
+import ir.courseplanner.app.ui.theme.AuroraCard
+import ir.courseplanner.app.ui.theme.AuroraOnPrism
 import ir.courseplanner.app.ui.theme.AuroraSurface
+import ir.courseplanner.app.ui.theme.AuroraTone
 import ir.courseplanner.app.ui.theme.TermChinDesign
 import ir.courseplanner.app.util.JalaliDate
 
@@ -248,50 +253,47 @@ private fun AbsenceOverviewCard(
     absenceLimit: Int,
     coursesAtLimit: Int
 ) {
-    // Neutral when nothing is recorded, error-tinted once absences exist: the
-    // card only raises its voice when there is something to look at.
+    // A Prism hero: absence totals always read as the screen's primary fact.
+    val ink = AuroraOnPrism
     val hasAbsences = totalAbsences > 0
-    AuroraSurface(
+    AuroraCard(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("attendance_overview_card"),
         shape = TermChinDesign.CardShape,
-        color = if (hasAbsences) {
-            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.28f)
-        } else {
-            MaterialTheme.colorScheme.surface
-        },
-        border = BorderStroke(
-            1.dp,
-            if (hasAbsences) {
-                MaterialTheme.colorScheme.error.copy(alpha = 0.22f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-            }
-        )
+        tone = AuroraTone.Prism,
+        contentPadding = PaddingValues(18.dp)
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Default.EventAvailable,
-                    contentDescription = null,
-                    tint = if (hasAbsences) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(TermChinDesign.IconMd)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = if (hasAbsences) 0.24f else 0.15f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Default.EventAvailable,
+                        contentDescription = null,
+                        tint = ink,
+                        modifier = Modifier.size(TermChinDesign.IconMd)
+                    )
+                }
+                Spacer(modifier = Modifier.width(10.dp))
                 Text(
                     text = "غیبت‌های ثبت‌شده",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                    color = ink,
                     modifier = Modifier.weight(1f)
                 )
                 Text(
                     text = JalaliDate.toFaDigits(totalAbsences),
-                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-                    color = if (hasAbsences) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                    style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.ExtraBold),
+                    color = ink
                 )
             }
             Text(
@@ -304,8 +306,12 @@ private fun AbsenceOverviewCard(
                         append(" درس به حد رسیده")
                     }
                 },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = ink.copy(alpha = 0.88f),
+                modifier = Modifier
+                    .clip(TermChinDesign.PillShape)
+                    .background(Color.White.copy(alpha = if (coursesAtLimit > 0) 0.26f else 0.14f))
+                    .padding(horizontal = 12.dp, vertical = 7.dp)
             )
         }
     }
@@ -327,22 +333,15 @@ private fun CourseAbsenceCard(
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant
     }
-    AuroraSurface(
+    AuroraCard(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("attendance_course_${course.courseId}"),
         shape = TermChinDesign.CardShape,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            1.dp,
-            if (atLimit) {
-                MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-            }
-        )
+        tone = AuroraTone.Glass,
+        contentPadding = PaddingValues(14.dp)
     ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -353,22 +352,32 @@ private fun CourseAbsenceCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(40.dp)
                         .clip(CircleShape)
-                        .background(accent.copy(alpha = 0.10f)),
+                        .background(
+                            if (course.absenceCount > 0) {
+                                MaterialTheme.colorScheme.errorContainer
+                            } else {
+                                MaterialTheme.colorScheme.primaryContainer
+                            }
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = JalaliDate.toFaDigits(course.absenceCount),
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                        color = accent
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                        color = if (course.absenceCount > 0) {
+                            MaterialTheme.colorScheme.onErrorContainer
+                        } else {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        }
                     )
                 }
                 Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = course.name,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -433,8 +442,14 @@ private fun AttendanceRecordRow(
             .fillMaxWidth()
             .clip(TermChinDesign.RowShape)
             .clickable(onClick = onClick)
-            .background(color.copy(alpha = 0.08f))
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .background(
+                if (record.status == AttendanceStatus.ABSENT) {
+                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                }
+            )
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -473,14 +488,14 @@ private fun AttendanceRecordRow(
 
 @Composable
 private fun EmptyAttendanceCard(onOpenCourses: () -> Unit) {
-    AuroraSurface(
+    AuroraCard(
         modifier = Modifier.fillMaxWidth(),
         shape = TermChinDesign.CardShape,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+        tone = AuroraTone.Glass,
+        contentPadding = PaddingValues(20.dp)
     ) {
         Column(
-            modifier = Modifier.padding(18.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -496,7 +511,7 @@ private fun EmptyAttendanceCard(onOpenCourses: () -> Unit) {
             )
             Button(
                 onClick = onOpenCourses,
-                shape = TermChinDesign.RowShape
+                shape = TermChinDesign.PillShape
             ) {
                 Text("رفتن به دروس", fontWeight = FontWeight.Bold)
             }

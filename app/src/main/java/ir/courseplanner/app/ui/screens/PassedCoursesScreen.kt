@@ -1,5 +1,7 @@
 package ir.courseplanner.app.ui.screens
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -59,7 +61,10 @@ import ir.courseplanner.app.ui.AppDestination
 import ir.courseplanner.app.ui.CoursePlannerViewModel
 import ir.courseplanner.app.ui.presentation.passedcourses.PassedCoursesEvent
 import ir.courseplanner.app.ui.presentation.passedcourses.PassedCoursesUiState
+import ir.courseplanner.app.ui.theme.AuroraCard
+import ir.courseplanner.app.ui.theme.AuroraOnPrism
 import ir.courseplanner.app.ui.theme.AuroraSurface
+import ir.courseplanner.app.ui.theme.AuroraTone
 import ir.courseplanner.app.ui.theme.TermChinDesign
 import ir.courseplanner.app.util.JalaliDate
 import ir.courseplanner.app.util.normalizeDigits
@@ -116,8 +121,8 @@ internal fun PassedCoursesContent(
                 text = { Text("افزودن درس پاس‌شده", fontWeight = FontWeight.Bold, fontSize = 13.sp) },
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
-                shape = TermChinDesign.RowShape,
-                elevation = androidx.compose.material3.FloatingActionButtonDefaults.elevation(1.dp),
+                shape = TermChinDesign.PillShape,
+                elevation = androidx.compose.material3.FloatingActionButtonDefaults.elevation(4.dp),
                 modifier = Modifier.testTag("fab_add_passed_course")
             )
         }
@@ -154,8 +159,13 @@ internal fun PassedCoursesContent(
                     },
                     singleLine = true,
                     colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
+                        unfocusedBorderColor = Color.Transparent,
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        cursorColor = MaterialTheme.colorScheme.primary
                     ),
                     shape = TermChinDesign.ControlShape
                 )
@@ -218,6 +228,8 @@ internal fun PassedCoursesContent(
     deleteTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("حذف درس پاس‌شده", fontWeight = FontWeight.Bold) },
             text = {
                 Text("«${target.name}» از سابقهٔ دروس پاس‌شده حذف شود؟ این کار روی برنامه هفتگی و دروس فعلی اثری ندارد.")
@@ -252,52 +264,59 @@ private fun PassedCoursesHeader(
             backDescription = "بازگشت"
         )
 
-        AuroraSurface(
+        val ink = AuroraOnPrism
+        AuroraCard(
             modifier = Modifier.fillMaxWidth(),
             shape = TermChinDesign.CardShape,
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            tone = AuroraTone.Prism,
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp)
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(18.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    Icons.Default.School,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(TermChinDesign.IconMd)
-                )
-                StatText(label = "درس", value = count)
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Default.School,
+                        contentDescription = null,
+                        tint = ink,
+                        modifier = Modifier.size(TermChinDesign.IconMd)
+                    )
+                }
+                StatText(label = "درس", value = count, ink = ink)
                 Box(
                     modifier = Modifier
                         .width(1.dp)
-                        .height(24.dp)
-                        .background(MaterialTheme.colorScheme.outlineVariant)
+                        .height(26.dp)
+                        .background(Color.White.copy(alpha = 0.24f))
                 )
-                StatText(label = "واحد", value = totalCredits)
+                StatText(label = "واحد", value = totalCredits, ink = ink)
             }
         }
     }
 }
 
 @Composable
-private fun StatText(label: String, value: Int) {
+private fun StatText(label: String, value: Int, ink: Color) {
     Row(verticalAlignment = Alignment.Bottom) {
         Text(
             text = JalaliDate.toFaDigits(value),
-            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-            color = MaterialTheme.colorScheme.onSurface
+            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+            color = ink
         )
-        Spacer(modifier = Modifier.width(3.dp))
+        Spacer(modifier = Modifier.width(4.dp))
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 2.dp)
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = ink.copy(alpha = 0.85f),
+            modifier = Modifier.padding(bottom = 3.dp)
         )
     }
 }
@@ -308,40 +327,39 @@ private fun PassedCourseCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
-    AuroraSurface(
+    val scheme = MaterialTheme.colorScheme
+    AuroraCard(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("passed_course_${course.code}"),
         shape = TermChinDesign.CardShape,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+        tone = AuroraTone.Glass,
+        contentPadding = PaddingValues(start = 16.dp, end = 4.dp, top = 14.dp, bottom = 14.dp)
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
                     .size(TermChinDesign.CourseAvatarSize)
                     .clip(TermChinDesign.ControlShape)
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                    .background(scheme.primaryContainer),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     Icons.Default.Check,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = scheme.onPrimaryContainer,
                     modifier = Modifier.size(TermChinDesign.IconMd)
                 )
             }
             Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     text = course.name,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                    color = scheme.onSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -357,8 +375,8 @@ private fun PassedCourseCard(
                             append(JalaliDate.toFaDigits(it))
                         }
                     },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = scheme.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -394,18 +412,16 @@ private fun PassedCourseCard(
 
 @Composable
 private fun EmptyPassedCourses(hasAny: Boolean) {
-    AuroraSurface(
+    AuroraCard(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 24.dp),
+            .padding(top = 16.dp),
         shape = TermChinDesign.CardShape,
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+        tone = AuroraTone.Glass,
+        contentPadding = PaddingValues(24.dp)
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(24.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -445,6 +461,8 @@ private fun PassedCourseEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         title = {
             Text(
                 text = if (initial == null) "افزودن درس پاس‌شده" else "ویرایش درس پاس‌شده",

@@ -4,12 +4,17 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -21,9 +26,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Event
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -37,14 +45,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import ir.courseplanner.app.data.model.ClassSession
 import ir.courseplanner.app.data.model.WeekType
@@ -52,13 +70,15 @@ import ir.courseplanner.app.engine.ScheduleEngine
 import ir.courseplanner.app.engine.ScheduleEngine.UpcomingSession
 import ir.courseplanner.app.ui.theme.AuroraCard
 import ir.courseplanner.app.ui.theme.AuroraIconBadge
+import ir.courseplanner.app.ui.theme.AuroraOnPrism
 import ir.courseplanner.app.ui.theme.AuroraTone
+import ir.courseplanner.app.ui.theme.StudioRule
 import ir.courseplanner.app.ui.theme.TermChinDesign
-import ir.courseplanner.app.ui.theme.auroraAccentBrush
 import ir.courseplanner.app.ui.theme.tinted
 import ir.courseplanner.app.util.JalaliDate
 import java.util.Calendar
 import java.util.TimeZone
+import kotlin.math.roundToInt
 
 // ---------------------------------------------------------------------------
 // Pure dashboard models: every time-sensitive decision lives here, on explicit
@@ -272,15 +292,11 @@ fun DashboardSectionHeader(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
     ) {
-        AuroraIconBadge(
-            icon = icon,
-            contentDescription = null,
-            size = 32.dp,
-        )
+        StudioRule(width = 18.dp, height = 4.dp)
         Spacer(modifier = Modifier.width(10.dp))
         Text(
             text = title,
-            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.semantics { heading() }
         )
@@ -308,17 +324,50 @@ internal fun NowNextCard(
     onManageCourses: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val scheme = MaterialTheme.colorScheme
     AuroraCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("home_now_next_card"),
-        tone = AuroraTone.Hero,
+        tone = AuroraTone.Glass,
+        contentPadding = PaddingValues(18.dp),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            DashboardSectionHeader(title = "امروز چه خبر؟", icon = Icons.Default.Schedule)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "تمرکز امروز",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = scheme.primary,
+                        modifier = Modifier.semantics { heading() }
+                    )
+                    Text(
+                        text = "برنامه امروز",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                        color = scheme.onSurface,
+                    )
+                }
+                if (todayClasses.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .clip(TermChinDesign.PillShape)
+                            .background(scheme.primaryContainer)
+                            .padding(horizontal = 11.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = "${JalaliDate.toFaDigits(todayClasses.size)} کلاس",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = scheme.onPrimaryContainer
+                        )
+                    }
+                }
+            }
             when (state) {
                 is NowNextState.Ongoing ->
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -503,7 +552,12 @@ private fun timeRangeFa(session: ClassSession): String =
  * Driven by the fixed clock sample of the current frame.
  */
 @Composable
-private fun SessionProgress(nowMinutes: Int, session: ClassSession) {
+private fun SessionProgress(
+    nowMinutes: Int,
+    session: ClassSession,
+    trackColor: Color = MaterialTheme.colorScheme.tinted(MaterialTheme.colorScheme.primary, 0.14f),
+    fillColor: Color = MaterialTheme.colorScheme.primary,
+) {
     val end = session.endMinutes
     val span = (end - session.startMinutes).coerceAtLeast(1)
     val done = (nowMinutes - session.startMinutes).coerceIn(0, span)
@@ -512,22 +566,20 @@ private fun SessionProgress(nowMinutes: Int, session: ClassSession) {
         animationSpec = tween(durationMillis = 550, easing = FastOutSlowInEasing),
         label = "sessionProgress"
     )
-    // Hand-drawn track instead of LinearProgressIndicator: Material 3's
-    // indicator paints a stop dot and a secondary-coloured track, which put a
-    // second accent (and a stray dot) inside a one-accent card.
+    // Hand-drawn 6 dp capsule track: a live measure inside the focused block.
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(5.dp)
+            .height(6.dp)
             .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.tinted(MaterialTheme.colorScheme.primary, 0.14f))
+            .background(trackColor)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth(animated)
-                .height(5.dp)
+                .height(6.dp)
                 .clip(CircleShape)
-                .background(auroraAccentBrush())
+                .background(fillColor)
         )
     }
 }
@@ -571,92 +623,122 @@ private fun FocusedClassRow(
     isOngoing: Boolean = false,
     nowMinutes: Int?
 ) {
-    // One accent, two weights: "now" is a filled primary pill, "next" the same
-    // hue at low alpha. Mixing in a second hue made a single row carry three
-    // competing accents (rail, pill, progress) and read as decoration.
-    val accent = MaterialTheme.colorScheme.primary
-    val accentContainer = MaterialTheme.colorScheme.primaryContainer
-    val onAccentContainer = MaterialTheme.colorScheme.onPrimaryContainer
-    Surface(
-        shape = TermChinDesign.RowShape,
-        // Opaque surface inside the tinted card: a crisp "card in card" step,
-        // and unlike a translucent tint it cannot composite against whatever
-        // sits behind the page.
-        color = MaterialTheme.colorScheme.surface,
+    // The focused class is the loudest block on the page: a soft
+    // primaryContainer sheet with a solid primary inline-start rail, a solid
+    // countdown capsule and a thin live progress rail. Every pair is guarded by
+    // AppThemePaletteTest.
+    val scheme = MaterialTheme.colorScheme
+    val accent = scheme.primary
+    val onAccent = scheme.onPrimary
+    val ink = scheme.onPrimaryContainer
+    Row(
         modifier = Modifier
             .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .clip(TermChinDesign.RowShape)
+            .background(scheme.primaryContainer)
             .semantics { contentDescription = item.section.courseName + ". " + status }
     ) {
-        Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .width(TermChinDesign.FocusBarWidth)
-                    .height(56.dp)
-                    .clip(TermChinDesign.MicroShape)
-                    .background(accent)
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
+        Box(
+            modifier = Modifier
+                .width(4.dp)
+                .fillMaxHeight()
+                .background(accent)
+        )
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 if (statusLabel != null) {
                     StatusPill(label = statusLabel, ongoing = isOngoing)
-                    Spacer(modifier = Modifier.height(6.dp))
                 }
-                Text(
-                    text = item.section.courseName,
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.testTag("home_now_next_headline")
-                )
-                Text(
-                    text = timeRangeFa(item.session),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (item.session.location.isNotBlank()) {
+                Spacer(modifier = Modifier.weight(1f))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Default.Schedule,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = timeRangeFa(item.session),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = ink
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = item.section.courseName,
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                color = ink,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("home_now_next_headline")
+            )
+            if (item.session.location.isNotBlank()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Default.Place,
+                        contentDescription = null,
+                        tint = ink.copy(alpha = 0.65f),
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Spacer(modifier = Modifier.width(3.dp))
                     Text(
                         text = item.session.location,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = ink.copy(alpha = 0.78f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Spacer(modifier = Modifier.height(4.dp))
-                CountdownBadge(
-                    text = status,
-                    containerColor = accentContainer,
-                    contentColor = onAccentContainer
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            CountdownBadge(
+                text = status,
+                containerColor = accent,
+                contentColor = onAccent
+            )
+            if (nowMinutes != null) {
+                Spacer(modifier = Modifier.height(10.dp))
+                SessionProgress(
+                    nowMinutes = nowMinutes,
+                    session = item.session,
+                    trackColor = accent.copy(alpha = 0.18f),
+                    fillColor = accent
                 )
-                if (nowMinutes != null) {
-                    SessionProgress(nowMinutes = nowMinutes, session = item.session)
-                }
             }
         }
     }
 }
 
 /**
- * Small status chip («در حال برگزاری» / «کلاس بعدی») with a leading dot. The
- * dot is decorative emphasis; the label carries the meaning. Ongoing uses a
- * warmer accent so "now" reads differently from "next" at a glance.
+ * Small status chip («در حال برگزاری» / «کلاس بعدی»): ongoing is a solid
+ * primary pill, an upcoming class is a paper pill with the accent dot.
  */
 @Composable
 private fun StatusPill(label: String, ongoing: Boolean) {
-    val accent = MaterialTheme.colorScheme.primary
-    val background = if (ongoing) accent else MaterialTheme.colorScheme.tinted(accent, 0.12f)
-    val content = if (ongoing) MaterialTheme.colorScheme.onPrimary else accent
-    Surface(shape = TermChinDesign.PillShape, color = background) {
+    val scheme = MaterialTheme.colorScheme
+    val container = if (ongoing) scheme.primary else scheme.surface
+    val content = if (ongoing) scheme.onPrimary else scheme.onSurface
+    Surface(shape = TermChinDesign.PillShape, color = container) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
                     .size(6.dp)
                     .clip(CircleShape)
-                    .background(content)
+                    .background(if (ongoing) scheme.onPrimary else scheme.primary)
             )
             Spacer(modifier = Modifier.width(5.dp))
             Text(
@@ -670,8 +752,8 @@ private fun StatusPill(label: String, ongoing: Boolean) {
 }
 
 /**
- * Countdown rendered as a clock-prefixed chip so it reads as a live timer
- * rather than static metadata. Owns the `home_now_next_countdown` tag.
+ * Countdown capsule: a clock-prefixed timer. Owns the
+ * `home_now_next_countdown` tag.
  */
 @Composable
 private fun CountdownBadge(
@@ -681,11 +763,11 @@ private fun CountdownBadge(
 ) {
     Surface(
         shape = TermChinDesign.PillShape,
-        color = MaterialTheme.colorScheme.tinted(containerColor, 0.55f)
+        color = containerColor
     ) {
         Row(
             modifier = Modifier
-                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .padding(horizontal = 11.dp, vertical = 5.dp)
                 .testTag("home_now_next_countdown"),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -693,12 +775,12 @@ private fun CountdownBadge(
                 Icons.Default.Schedule,
                 contentDescription = null,
                 tint = contentColor,
-                modifier = Modifier.size(TermChinDesign.IconSm)
+                modifier = Modifier.size(14.dp)
             )
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(5.dp))
             Text(
                 text = text,
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                 color = contentColor,
                 maxLines = 1
             )
@@ -775,9 +857,118 @@ private fun PlainTimelineRow(
 }
 
 /**
- * Compact academic overview replacing the four colorful metric cards: one
- * quiet card, credits with a safe progress bar, three plain stats, and an
- * optimization route only when the gap is substantial.
+ * Semester timeline — wall-clock progress through the 16-week (112-day) term.
+ *
+ * This is deliberately NOT academic achievement: [elapsedDays] counts real days
+ * since [semesterStartEpochDay], [progress] is clamped to 0..1 and every
+ * boundary state (missing start date, before start, completed) is explicit so
+ * the hero never invents a date or shows a percentage outside 0..100.
+ */
+const val SEMESTER_TOTAL_DAYS = 112
+const val SEMESTER_TOTAL_WEEKS = 16
+
+enum class SemesterTimelineState {
+    NOT_CONFIGURED,
+    BEFORE_START,
+    IN_PROGRESS,
+    COMPLETED
+}
+
+data class SemesterTimeline(
+    val state: SemesterTimelineState,
+    val totalDays: Int = SEMESTER_TOTAL_DAYS,
+    val elapsedDays: Int = 0,
+    val remainingDays: Int = SEMESTER_TOTAL_DAYS,
+    val countdownDays: Int = 0,
+    val currentWeek: Int = 0,
+    val startEpochDay: Long? = null,
+    val endEpochDay: Long? = null
+) {
+    /** Elapsed fraction in 0..1; never NaN and never outside bounds. */
+    val progress: Float
+        get() = (elapsedDays.toFloat() / totalDays.toFloat()).coerceIn(0f, 1f)
+
+    val progressPercent: Int
+        get() = (progress * 100f).roundToInt().coerceIn(0, 100)
+
+    val elapsedWeeks: Int get() = elapsedDays / 7
+    val elapsedExtraDays: Int get() = elapsedDays % 7
+    val remainingWeeks: Int get() = remainingDays / 7
+    val remainingExtraDays: Int get() = remainingDays % 7
+}
+
+/**
+ * Pure timeline derivation from the real semester start (epoch day) and today.
+ * Null start -> configuration state. Times before start yield a countdown, and
+ * anything at or after start + 112 days is a completed 100% semester.
+ */
+fun semesterTimeline(nowEpochDay: Long, semesterStartEpochDay: Long?): SemesterTimeline {
+    if (semesterStartEpochDay == null) {
+        return SemesterTimeline(state = SemesterTimelineState.NOT_CONFIGURED)
+    }
+    val endEpochDay = semesterStartEpochDay + SEMESTER_TOTAL_DAYS
+    return when {
+        nowEpochDay < semesterStartEpochDay -> SemesterTimeline(
+            state = SemesterTimelineState.BEFORE_START,
+            elapsedDays = 0,
+            remainingDays = SEMESTER_TOTAL_DAYS,
+            countdownDays = (semesterStartEpochDay - nowEpochDay)
+                .coerceAtMost(Int.MAX_VALUE.toLong())
+                .toInt(),
+            currentWeek = 0,
+            startEpochDay = semesterStartEpochDay,
+            endEpochDay = endEpochDay
+        )
+        nowEpochDay >= endEpochDay -> SemesterTimeline(
+            state = SemesterTimelineState.COMPLETED,
+            elapsedDays = SEMESTER_TOTAL_DAYS,
+            remainingDays = 0,
+            countdownDays = 0,
+            currentWeek = SEMESTER_TOTAL_WEEKS,
+            startEpochDay = semesterStartEpochDay,
+            endEpochDay = endEpochDay
+        )
+        else -> {
+            val elapsed = (nowEpochDay - semesterStartEpochDay)
+                .coerceIn(0L, SEMESTER_TOTAL_DAYS.toLong())
+                .toInt()
+            SemesterTimeline(
+                state = SemesterTimelineState.IN_PROGRESS,
+                elapsedDays = elapsed,
+                remainingDays = SEMESTER_TOTAL_DAYS - elapsed,
+                countdownDays = 0,
+                currentWeek = (elapsed / 7 + 1).coerceIn(1, SEMESTER_TOTAL_WEEKS),
+                startEpochDay = semesterStartEpochDay,
+                endEpochDay = endEpochDay
+            )
+        }
+    }
+}
+
+/** «۶ هفته و ۲ روز» — a zero day part is omitted unless both parts are zero. */
+fun formatWeeksDaysFa(weeks: Int, days: Int): String {
+    val safeWeeks = weeks.coerceAtLeast(0)
+    val safeDays = days.coerceAtLeast(0)
+    return when {
+        safeWeeks > 0 && safeDays > 0 ->
+            "${JalaliDate.toFaDigits(safeWeeks)} هفته و ${JalaliDate.toFaDigits(safeDays)} روز"
+        safeWeeks > 0 -> "${JalaliDate.toFaDigits(safeWeeks)} هفته"
+        else -> "${JalaliDate.toFaDigits(safeDays)} روز"
+    }
+}
+
+/** Human Jalali date for semester start/end labels, e.g. «۳ مهر ۱۴۰۴». */
+fun formatSemesterDateFa(epochDay: Long): String {
+    val date = JalaliDate.fromEpochDay(epochDay)
+        ?: return JalaliDate.toFaDigits(epochDay.toString())
+    return "${JalaliDate.toFaDigits(date.day)} ${JalaliDate.monthNameFa(date.month)} ${JalaliDate.toFaDigits(date.year)}"
+}
+
+/**
+ * Semester hero: the one signature gradient card on the dashboard. It pairs
+ * term facts (credits, class days, gaps, courses) with the live [SemesterTimeline]
+ * so the student sees "where am I in the term?" at a glance — and only when the
+ * gap is substantial, a route to the schedule builder.
  */
 @Composable
 internal fun OverviewCard(
@@ -787,104 +978,120 @@ internal fun OverviewCard(
     gapMinutes: Int,
     courseCount: Int,
     onOptimize: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    semesterStartEpochDay: Long? = null,
+    nowEpochDay: Long = JalaliDate.todayEpochDay(),
+    onConfigureSemester: () -> Unit = {}
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val ink = AuroraOnPrism
+    val timeline = semesterTimeline(nowEpochDay, semesterStartEpochDay)
+    // Fills from zero on first paint, then re-animates whenever the timeline
+    // state changes — the ring and bar read as live measures, not decoration.
+    val animatedProgress = remember { Animatable(0f) }
+    LaunchedEffect(timeline.progress, timeline.state) {
+        animatedProgress.animateTo(
+            targetValue = timeline.progress,
+            animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing)
+        )
+    }
     AuroraCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("home_overview_card"),
-        tone = AuroraTone.Glass,
+        tone = AuroraTone.Prism,
+        contentPadding = PaddingValues(18.dp),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text(
-                text = "نمای کلی ترم",
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.semantics { heading() }
-            )
-            val ratio = creditProgressRatio(credits, target)
-            // Fills from zero on first paint, then re-animates on any credit
-            // change — the bar reads as a live measure, not a static rule.
-            val animatedRatio = remember { Animatable(0f) }
-            LaunchedEffect(ratio) {
-                animatedRatio.animateTo(
-                    targetValue = ratio ?: 0f,
-                    animationSpec = tween(durationMillis = 700, easing = FastOutSlowInEasing)
-                )
-            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "واحدهای اخذشده",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = if (target > 0) {
-                        "${JalaliDate.toFaDigits(credits)} از ${JalaliDate.toFaDigits(target)} واحد"
-                    } else {
-                        "${JalaliDate.toFaDigits(credits)} واحد ثبت شده"
-                    },
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.testTag("home_overview_credits_value")
-                )
-            }
-            // No bar when the target is unset: a zero target must never render
-            // a bogus (NaN) progress value.
-            if (ratio != null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(10.dp)
-                        .clip(TermChinDesign.MicroShape)
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(animatedRatio.value.coerceIn(0f, 1f))
-                            .height(10.dp)
-                            .clip(TermChinDesign.MicroShape)
-                            .background(auroraAccentBrush())
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(ink)
+                        )
+                        Spacer(modifier = Modifier.width(7.dp))
+                        Text(
+                            text = "نمای کلی ترم",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = ink,
+                            modifier = Modifier.semantics { heading() }
+                        )
+                    }
+                    Text(
+                        text = if (target > 0) {
+                            "${JalaliDate.toFaDigits(credits)} از ${JalaliDate.toFaDigits(target)} واحد"
+                        } else {
+                            "${JalaliDate.toFaDigits(credits)} واحد ثبت شده"
+                        },
+                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
+                        color = ink,
+                        modifier = Modifier.testTag("home_overview_credits_value")
+                    )
+                    Text(
+                        text = "واحدهای اخذشده در ترم جاری",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ink.copy(alpha = 0.84f)
                     )
                 }
+                Spacer(modifier = Modifier.width(10.dp))
+                TimelineRing(
+                    timeline = timeline,
+                    animatedProgress = animatedProgress.value
+                )
             }
+
+            SemesterTimelinePanel(
+                timeline = timeline,
+                animatedProgress = animatedProgress.value,
+                onConfigureSemester = onConfigureSemester
+            )
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OverviewStat(
-                    value = JalaliDate.toFaDigits(activeDays),
+                HeroStat(
+                    value = "${JalaliDate.toFaDigits(activeDays)} روز",
                     label = "روز کلاسی",
-                    accent = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.weight(1f)
                 )
-                OverviewStat(
+                HeroStat(
                     value = formatGapFa(gapMinutes),
                     label = "تایم خالی",
-                    accent = MaterialTheme.colorScheme.tertiary,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1.6f)
                 )
-                OverviewStat(
-                    value = JalaliDate.toFaDigits(courseCount),
+                HeroStat(
+                    value = "${JalaliDate.toFaDigits(courseCount)} درس",
                     label = "درس",
-                    accent = MaterialTheme.colorScheme.secondary,
                     modifier = Modifier.weight(1f)
                 )
             }
+
             if (gapMinutes >= GAP_OPTIMIZE_THRESHOLD_MINUTES) {
-                OutlinedButton(
+                Button(
                     onClick = onOptimize,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .height(46.dp)
                         .testTag("home_optimize_schedule_button"),
-                    shape = TermChinDesign.ControlShape
+                    shape = TermChinDesign.ControlShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ink,
+                        contentColor = scheme.primary
+                    ),
+                    contentPadding = PaddingValues(horizontal = 16.dp)
                 ) {
                     Icon(
                         Icons.Default.AutoAwesome,
@@ -894,7 +1101,162 @@ internal fun OverviewCard(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         "بازبینی در برنامه‌ساز",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The timeline block inside the hero: week counter, animated progress bar,
+ * start/end dates and elapsed/remaining spans. Missing semester start shows a
+ * configuration state that routes to Settings instead of inventing a date.
+ */
+@Composable
+private fun SemesterTimelinePanel(
+    timeline: SemesterTimeline,
+    animatedProgress: Float,
+    onConfigureSemester: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ink = AuroraOnPrism
+    val panelShape = TermChinDesign.RowShape
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("semester_timeline_progress")
+            .clip(panelShape)
+            .background(Color.White.copy(alpha = 0.13f))
+            .border(1.dp, Color.White.copy(alpha = 0.16f), panelShape)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        when (timeline.state) {
+            SemesterTimelineState.NOT_CONFIGURED -> {
+                Text(
+                    text = "زمان‌بندی ترم تنظیم نشده",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                    color = ink
+                )
+                Text(
+                    text = "برای نمایش هفته جاری و پیشرفت زمانی ترم، تاریخ شروع را در تنظیمات وارد کنید.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ink.copy(alpha = 0.86f)
+                )
+                Button(
+                    onClick = onConfigureSemester,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(40.dp)
+                        .testTag("home_configure_semester_button"),
+                    shape = TermChinDesign.ControlShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ink,
+                        contentColor = MaterialTheme.colorScheme.primary
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp)
+                ) {
+                    Icon(
+                        Icons.Default.Settings,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "تنظیم تاریخ شروع ترم",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                    )
+                }
+            }
+            SemesterTimelineState.BEFORE_START -> {
+                TimelineHeaderRow(
+                    title = "ترم هنوز شروع نشده",
+                    subtitle = "شروع از ${formatSemesterDateFa(timeline.startEpochDay ?: 0L)}",
+                    badge = "${formatWeeksDaysFa(timeline.countdownDays / 7, timeline.countdownDays % 7)} تا شروع",
+                    badgeTag = "semester_timeline_countdown"
+                )
+                TimelineBar(progress = animatedProgress)
+                TimelineDates(
+                    startEpochDay = timeline.startEpochDay,
+                    endEpochDay = timeline.endEpochDay
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TimelineMetric(
+                        label = "شمارش معکوس",
+                        value = formatWeeksDaysFa(timeline.countdownDays / 7, timeline.countdownDays % 7),
+                        tag = "semester_timeline_remaining",
+                        modifier = Modifier.weight(1f)
+                    )
+                    TimelineMetric(
+                        label = "طول ترم",
+                        value = "۱۶ هفته",
+                        tag = "semester_timeline_elapsed",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+            SemesterTimelineState.IN_PROGRESS -> {
+                TimelineHeaderRow(
+                    title = "هفته ${JalaliDate.toFaDigits(timeline.currentWeek)} از ${JalaliDate.toFaDigits(SEMESTER_TOTAL_WEEKS)}",
+                    subtitle = "پیشرفت زمانی ترم",
+                    badge = "${JalaliDate.toFaDigits(timeline.progressPercent)}٪ سپری شده",
+                    badgeTag = "semester_timeline_week"
+                )
+                TimelineBar(progress = animatedProgress)
+                TimelineDates(
+                    startEpochDay = timeline.startEpochDay,
+                    endEpochDay = timeline.endEpochDay
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TimelineMetric(
+                        label = "گذشته",
+                        value = formatWeeksDaysFa(timeline.elapsedWeeks, timeline.elapsedExtraDays),
+                        tag = "semester_timeline_elapsed",
+                        modifier = Modifier.weight(1f)
+                    )
+                    TimelineMetric(
+                        label = "باقی‌مانده",
+                        value = formatWeeksDaysFa(timeline.remainingWeeks, timeline.remainingExtraDays),
+                        tag = "semester_timeline_remaining",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+            SemesterTimelineState.COMPLETED -> {
+                TimelineHeaderRow(
+                    title = "ترم کامل شد",
+                    subtitle = "همهٔ ۱۶ هفته سپری شده است",
+                    badge = "۱۰۰٪ تکمیل",
+                    badgeTag = "semester_timeline_week"
+                )
+                TimelineBar(progress = animatedProgress)
+                TimelineDates(
+                    startEpochDay = timeline.startEpochDay,
+                    endEpochDay = timeline.endEpochDay
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TimelineMetric(
+                        label = "گذشته",
+                        value = "۱۶ هفته",
+                        tag = "semester_timeline_elapsed",
+                        modifier = Modifier.weight(1f)
+                    )
+                    TimelineMetric(
+                        label = "باقی‌مانده",
+                        value = "۰ روز",
+                        tag = "semester_timeline_remaining",
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
@@ -903,39 +1265,282 @@ internal fun OverviewCard(
 }
 
 @Composable
-private fun OverviewStat(
-    value: String,
-    label: String,
-    accent: Color,
-    modifier: Modifier = Modifier
+private fun TimelineHeaderRow(
+    title: String,
+    subtitle: String,
+    badge: String,
+    badgeTag: String
 ) {
-    Surface(
-        modifier = modifier,
-        shape = TermChinDesign.RowShape,
-        color = MaterialTheme.colorScheme.tinted(accent, 0.12f)
+    val ink = AuroraOnPrism
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 12.dp, horizontal = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
+        Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = value,
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                color = accent,
+                text = title,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                color = ink,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = label,
+                text = subtitle,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = ink.copy(alpha = 0.82f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = badge,
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+            color = ink,
+            maxLines = 1,
+            modifier = Modifier
+                .clip(TermChinDesign.PillShape)
+                .background(Color.White.copy(alpha = 0.2f))
+                .padding(horizontal = 10.dp, vertical = 5.dp)
+                .testTag(badgeTag)
+        )
+    }
+}
+
+/** Animated horizontal timeline bar (RTL-aware), white ink on a translucent track. */
+@Composable
+private fun TimelineBar(
+    progress: Float,
+    modifier: Modifier = Modifier
+) {
+    val ink = AuroraOnPrism
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(16.dp)
+            .testTag("semester_timeline_bar")
+    ) {
+        drawTimelineBar(progress = progress, ink = ink)
+    }
+}
+
+private fun DrawScope.drawTimelineBar(progress: Float, ink: Color) {
+    val trackHeight = 8.dp.toPx()
+    val radius = CornerRadius(trackHeight / 2f, trackHeight / 2f)
+    val top = (size.height - trackHeight) / 2f
+    drawRoundRect(
+        color = ink.copy(alpha = 0.22f),
+        topLeft = Offset(0f, top),
+        size = Size(size.width, trackHeight),
+        cornerRadius = radius
+    )
+    val fraction = progress.coerceIn(0f, 1f)
+    val rtl = layoutDirection == LayoutDirection.Rtl
+    if (fraction > 0f) {
+        val fillWidth = (size.width * fraction).coerceAtLeast(trackHeight)
+        val fillLeft = if (rtl) size.width - fillWidth else 0f
+        drawRoundRect(
+            color = ink,
+            topLeft = Offset(fillLeft, top),
+            size = Size(fillWidth, trackHeight),
+            cornerRadius = radius
+        )
+    }
+    val knobRadius = 5.dp.toPx()
+    val rawKnobX = if (rtl) size.width * (1f - fraction) else size.width * fraction
+    val knobX = rawKnobX.coerceIn(knobRadius, size.width - knobRadius)
+    val centerY = size.height / 2f
+    drawCircle(
+        color = ink.copy(alpha = 0.32f),
+        radius = knobRadius + 2.dp.toPx(),
+        center = Offset(knobX, centerY)
+    )
+    drawCircle(
+        color = Color.White,
+        radius = knobRadius,
+        center = Offset(knobX, centerY)
+    )
+}
+
+@Composable
+private fun TimelineDates(
+    startEpochDay: Long?,
+    endEpochDay: Long?
+) {
+    val ink = AuroraOnPrism
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "شروع ترم",
+                style = MaterialTheme.typography.labelSmall,
+                color = ink.copy(alpha = 0.72f),
+                maxLines = 1
+            )
+            Text(
+                text = startEpochDay?.let { formatSemesterDateFa(it) } ?: "—",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = ink,
+                maxLines = 1,
+                modifier = Modifier.testTag("semester_timeline_start")
+            )
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                text = "پایان ترم",
+                style = MaterialTheme.typography.labelSmall,
+                color = ink.copy(alpha = 0.72f),
+                maxLines = 1
+            )
+            Text(
+                text = endEpochDay?.let { formatSemesterDateFa(it) } ?: "—",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = ink,
+                maxLines = 1,
+                modifier = Modifier.testTag("semester_timeline_end")
+            )
+        }
+    }
+}
+
+@Composable
+private fun TimelineMetric(
+    label: String,
+    value: String,
+    tag: String,
+    modifier: Modifier = Modifier
+) {
+    val ink = AuroraOnPrism
+    Column(
+        modifier = modifier
+            .clip(TermChinDesign.ControlShape)
+            .background(Color.White.copy(alpha = 0.12f))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(1.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = ink.copy(alpha = 0.78f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+            color = ink,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.testTag(tag)
+        )
+    }
+}
+
+/** 270-degree timeline ring on the prism hero: white ink on a translucent track. */
+@Composable
+private fun TimelineRing(
+    timeline: SemesterTimeline,
+    animatedProgress: Float
+) {
+    val ink = AuroraOnPrism
+    val configured = timeline.state != SemesterTimelineState.NOT_CONFIGURED
+    Box(
+        modifier = Modifier
+            .size(88.dp)
+            .testTag("semester_timeline_ring"),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxWidth().height(88.dp)) {
+            val stroke = 7.dp.toPx()
+            val inset = stroke / 2f
+            val arcSize = Size(size.width - stroke, size.height - stroke)
+            val topLeft = Offset(inset, inset)
+            drawArc(
+                color = ink.copy(alpha = 0.22f),
+                startAngle = 135f,
+                sweepAngle = 270f,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = stroke, cap = StrokeCap.Round)
+            )
+            if (configured) {
+                drawArc(
+                    color = ink,
+                    startAngle = 135f,
+                    sweepAngle = 270f * animatedProgress.coerceIn(0f, 1f),
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = stroke, cap = StrokeCap.Round)
+                )
+            }
+        }
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(0.dp)
+        ) {
+            Text(
+                text = if (configured) {
+                    "${JalaliDate.toFaDigits(timeline.progressPercent)}٪"
+                } else {
+                    "—"
+                },
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                color = ink,
+                maxLines = 1,
+                modifier = Modifier.testTag("semester_timeline_percent")
+            )
+            Text(
+                text = when (timeline.state) {
+                    SemesterTimelineState.NOT_CONFIGURED -> "تنظیم نشده"
+                    SemesterTimelineState.BEFORE_START -> "شروع نشده"
+                    SemesterTimelineState.IN_PROGRESS -> "طی‌شده"
+                    SemesterTimelineState.COMPLETED -> "تکمیل"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = ink.copy(alpha = 0.82f),
+                maxLines = 1
+            )
+        }
+    }
+}
+
+/** Quiet metric readout on the prism gradient. */
+@Composable
+private fun HeroStat(
+    value: String,
+    label: String,
+    modifier: Modifier = Modifier
+) {
+    val ink = AuroraOnPrism
+    val longValue = value.length > 6
+    Column(
+        modifier = modifier.padding(vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(1.dp)
+    ) {
+        Text(
+            text = value,
+            style = if (longValue) {
+                MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+            } else {
+                MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold)
+            },
+            color = ink,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = ink.copy(alpha = 0.82f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -951,30 +1556,47 @@ internal fun AttentionCard(
     modifier: Modifier = Modifier
 ) {
     if (items.isEmpty()) return
+    val scheme = MaterialTheme.colorScheme
     AuroraCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("home_attention_card"),
-        tone = AuroraTone.Danger,
+        tone = AuroraTone.Glass,
+        contentPadding = PaddingValues(18.dp),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                AuroraIconBadge(
-                    icon = Icons.Default.WarningAmber,
-                    contentDescription = null,
-                    size = 32.dp,
-                    tint = MaterialTheme.colorScheme.error,
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "نیاز به توجه",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.semantics { heading() }
-                )
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(TermChinDesign.ControlShape)
+                        .background(scheme.errorContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Default.WarningAmber,
+                        contentDescription = null,
+                        tint = scheme.error,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Column {
+                    Text(
+                        text = "نیاز به توجه",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                        color = scheme.onSurface,
+                        modifier = Modifier.semantics { heading() }
+                    )
+                    Text(
+                        text = "این موارد را پیش از شروع هفته بررسی کنید",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant
+                    )
+                }
             }
             items.forEach { item ->
                 AttentionRow(
@@ -1003,13 +1625,16 @@ private fun AttentionRow(
         AttentionKind.MISSING_SEMESTER_START -> "تنظیم در تنظیمات"
         AttentionKind.EXAM_WARNING -> "مشاهده امتحانات"
     }
-    Surface(
-        shape = TermChinDesign.RowShape,
-        color = MaterialTheme.colorScheme.surface,
-        modifier = Modifier.fillMaxWidth()
+    val scheme = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(TermChinDesign.RowShape)
+            .background(scheme.errorContainer.copy(alpha = 0.42f))
+            .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(

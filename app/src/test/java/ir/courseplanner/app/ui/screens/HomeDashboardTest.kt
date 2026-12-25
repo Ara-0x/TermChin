@@ -352,6 +352,118 @@ class HomeDashboardPureTest {
         assertEquals("۲ ساعت تا شروع کلاس", countdownFa(120))
         assertEquals("۳۵ دقیقه تا شروع کلاس", countdownFa(35))
     }
+
+    // -- semester timeline ---------------------------------------------------
+
+    @Test
+    fun `semester timeline requires a real configured start date`() {
+        val missing = semesterTimeline(nowEpochDay = 20_000L, semesterStartEpochDay = null)
+        assertEquals(SemesterTimelineState.NOT_CONFIGURED, missing.state)
+        assertEquals(0f, missing.progress, 0.0001f)
+        assertNull(missing.startEpochDay)
+        assertNull(missing.endEpochDay)
+    }
+
+    @Test
+    fun `semester timeline counts down before the start date`() {
+        val start = 20_000L
+        val before = semesterTimeline(nowEpochDay = start - 10, semesterStartEpochDay = start)
+        assertEquals(SemesterTimelineState.BEFORE_START, before.state)
+        assertEquals(10, before.countdownDays)
+        assertEquals(0, before.elapsedDays)
+        assertEquals(SEMESTER_TOTAL_DAYS, before.remainingDays)
+        assertEquals(0f, before.progress, 0.0001f)
+        assertEquals(0, before.progressPercent)
+        assertEquals(start, before.startEpochDay)
+        assertEquals(start + SEMESTER_TOTAL_DAYS, before.endEpochDay)
+    }
+
+    @Test
+    fun `semester timeline starts at zero percent on day one`() {
+        val start = 20_000L
+        val day0 = semesterTimeline(nowEpochDay = start, semesterStartEpochDay = start)
+        assertEquals(SemesterTimelineState.IN_PROGRESS, day0.state)
+        assertEquals(1, day0.currentWeek)
+        assertEquals(0, day0.elapsedDays)
+        assertEquals(112, day0.remainingDays)
+        assertEquals(0, day0.progressPercent)
+        assertEquals(0f, day0.progress, 0.0001f)
+    }
+
+    @Test
+    fun `semester timeline reports week seven and split elapsed remaining at day 42`() {
+        val start = 20_000L
+        val mid = semesterTimeline(nowEpochDay = start + 42, semesterStartEpochDay = start)
+        assertEquals(SemesterTimelineState.IN_PROGRESS, mid.state)
+        assertEquals(7, mid.currentWeek)
+        assertEquals(42, mid.elapsedDays)
+        assertEquals(70, mid.remainingDays)
+        assertEquals(6, mid.elapsedWeeks)
+        assertEquals(0, mid.elapsedExtraDays)
+        assertEquals(10, mid.remainingWeeks)
+        assertEquals(0, mid.remainingExtraDays)
+        assertEquals(0.375f, mid.progress, 0.0001f)
+        assertEquals(38, mid.progressPercent)
+        assertEquals(start + 112, mid.endEpochDay)
+    }
+
+    @Test
+    fun `semester timeline keeps days inside the week`() {
+        val start = 20_000L
+        val day52 = semesterTimeline(nowEpochDay = start + 52, semesterStartEpochDay = start)
+        assertEquals(8, day52.currentWeek)
+        assertEquals(7, day52.elapsedWeeks)
+        assertEquals(3, day52.elapsedExtraDays)
+        assertEquals(8, day52.remainingWeeks)
+        assertEquals(4, day52.remainingExtraDays)
+        assertEquals(52 + 60, day52.elapsedDays + day52.remainingDays)
+    }
+
+    @Test
+    fun `semester timeline last day stays below one hundred percent`() {
+        val start = 20_000L
+        val lastDay = semesterTimeline(nowEpochDay = start + 111, semesterStartEpochDay = start)
+        assertEquals(SemesterTimelineState.IN_PROGRESS, lastDay.state)
+        assertEquals(16, lastDay.currentWeek)
+        assertEquals(15, lastDay.elapsedWeeks)
+        assertEquals(6, lastDay.elapsedExtraDays)
+        assertEquals(1, lastDay.remainingDays)
+        assertEquals(99, lastDay.progressPercent)
+        assertTrue(lastDay.progress <= 1f && lastDay.progress >= 0f)
+    }
+
+    @Test
+    fun `semester timeline completes at 112 days and never overflows`() {
+        val start = 20_000L
+        val done = semesterTimeline(nowEpochDay = start + 112, semesterStartEpochDay = start)
+        assertEquals(SemesterTimelineState.COMPLETED, done.state)
+        assertEquals(16, done.currentWeek)
+        assertEquals(112, done.elapsedDays)
+        assertEquals(0, done.remainingDays)
+        assertEquals(1f, done.progress, 0.0001f)
+        assertEquals(100, done.progressPercent)
+
+        val longDone = semesterTimeline(nowEpochDay = start + 10_000, semesterStartEpochDay = start)
+        assertEquals(SemesterTimelineState.COMPLETED, longDone.state)
+        assertEquals(1f, longDone.progress, 0.0001f)
+        assertEquals(100, longDone.progressPercent)
+        assertEquals(0, longDone.remainingDays)
+        assertTrue(longDone.progress in 0f..1f)
+    }
+
+    @Test
+    fun `semester timeline formats Persian spans and dates`() {
+        assertEquals("۶ هفته", formatWeeksDaysFa(6, 0))
+        assertEquals("۶ هفته و ۲ روز", formatWeeksDaysFa(6, 2))
+        assertEquals("۰ روز", formatWeeksDaysFa(0, 0))
+        assertEquals("۱ روز", formatWeeksDaysFa(0, 1))
+        val start = 20_000L
+        assertEquals(
+            formatSemesterDateFa(start),
+            formatSemesterDateFa(semesterTimeline(start + 5, start).startEpochDay!!)
+        )
+        assertTrue(formatSemesterDateFa(start).any { it in "۰۱۲۳۴۵۶۷۸۹" })
+    }
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -751,5 +863,127 @@ class HomeDashboardUiTest {
 
         composeTestRule.onNodeWithText("۳ جزوه ثبت شده").assertIsDisplayed()
         composeTestRule.onNodeWithText("مشاهده جزوات").assertIsDisplayed()
+    }
+
+    // -- semester timeline in the hero ---------------------------------------
+
+    @Test
+    fun overviewShowsTimelineWeekElapsedAndRemaining() {
+        val start = 20_000L
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                OverviewCard(
+                    credits = 12,
+                    target = 20,
+                    activeDays = 3,
+                    gapMinutes = 30,
+                    courseCount = 4,
+                    onOptimize = {},
+                    semesterStartEpochDay = start,
+                    nowEpochDay = start + 42
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("semester_timeline_progress").assertIsDisplayed()
+        composeTestRule.onNodeWithText("هفته ۷ از ۱۶").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("semester_timeline_week")
+            .assertTextEquals("۳۸٪ سپری شده")
+        composeTestRule.onNodeWithTag("semester_timeline_percent")
+            .assertTextEquals("۳۸٪")
+        composeTestRule.onNodeWithTag("semester_timeline_elapsed")
+            .assertTextEquals("۶ هفته")
+        composeTestRule.onNodeWithTag("semester_timeline_remaining")
+            .assertTextEquals("۱۰ هفته")
+        composeTestRule.onNodeWithTag("semester_timeline_start").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("semester_timeline_end").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("semester_timeline_bar").assertIsDisplayed()
+        // Existing hero facts stay intact alongside the timeline.
+        composeTestRule.onNodeWithTag("home_overview_credits_value")
+            .assertTextEquals("۱۲ از ۲۰ واحد")
+        composeTestRule.onNodeWithText("۳۰ دقیقه").assertIsDisplayed()
+    }
+
+    @Test
+    fun overviewMissingStartShowsConfigurationStateInsteadOfInventedDate() {
+        var configured = false
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                OverviewCard(
+                    credits = 12,
+                    target = 20,
+                    activeDays = 3,
+                    gapMinutes = 30,
+                    courseCount = 4,
+                    onOptimize = {},
+                    semesterStartEpochDay = null,
+                    nowEpochDay = 20_000L,
+                    onConfigureSemester = { configured = true }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithText("زمان‌بندی ترم تنظیم نشده").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("semester_timeline_percent")
+            .assertTextEquals("—")
+        composeTestRule.onAllNodesWithTag("semester_timeline_start")
+            .assertCountEquals(0)
+        composeTestRule.onNodeWithTag("home_configure_semester_button").performClick()
+        assertTrue(configured)
+        // The rest of the hero stays functional.
+        composeTestRule.onNodeWithTag("home_overview_credits_value")
+            .assertTextEquals("۱۲ از ۲۰ واحد")
+    }
+
+    @Test
+    fun overviewBeforeStartShowsCountdown() {
+        val start = 20_000L
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                OverviewCard(
+                    credits = 12,
+                    target = 20,
+                    activeDays = 3,
+                    gapMinutes = 30,
+                    courseCount = 4,
+                    onOptimize = {},
+                    semesterStartEpochDay = start,
+                    nowEpochDay = start - 10
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithText("ترم هنوز شروع نشده").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("semester_timeline_countdown")
+            .assertTextEquals("۱ هفته و ۳ روز تا شروع")
+        composeTestRule.onNodeWithTag("semester_timeline_percent")
+            .assertTextEquals("۰٪")
+    }
+
+    @Test
+    fun overviewAfterEndShowsCompletedState() {
+        val start = 20_000L
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                OverviewCard(
+                    credits = 12,
+                    target = 20,
+                    activeDays = 3,
+                    gapMinutes = 30,
+                    courseCount = 4,
+                    onOptimize = {},
+                    semesterStartEpochDay = start,
+                    nowEpochDay = start + 200
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithText("ترم کامل شد").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("semester_timeline_percent")
+            .assertTextEquals("۱۰۰٪")
+        composeTestRule.onNodeWithTag("semester_timeline_remaining")
+            .assertTextEquals("۰ روز")
+        composeTestRule.onNodeWithTag("semester_timeline_elapsed")
+            .assertTextEquals("۱۶ هفته")
     }
 }

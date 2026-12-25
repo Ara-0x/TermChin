@@ -2,25 +2,23 @@ package ir.courseplanner.app
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -42,21 +40,20 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import ir.courseplanner.app.ui.AppDestination
+import ir.courseplanner.app.ui.theme.AuroraCard
+import ir.courseplanner.app.ui.theme.AuroraTone
 import ir.courseplanner.app.ui.theme.TermChinDesign
-import ir.courseplanner.app.ui.theme.isDarkTheme
 
 private data class NavEntry(
     val destination: AppDestination,
@@ -74,20 +71,15 @@ private val NAV_ENTRIES = listOf(
     NavEntry(AppDestination.SETTINGS, "تنظیمات", "nav_item_settings", Icons.Filled.Settings, Icons.Outlined.Settings)
 )
 
-/** Uniform height of the pill interior, shared by items and the indicator. */
-private val BAR_HEIGHT = 58.dp
-
-/** Corner radius of the sliding indicator and its matching item hit-area. */
-private val INDICATOR_RADIUS = 18.dp
+/** Uniform height of the floating bar's item row. */
+private val BAR_HEIGHT = 64.dp
 
 /**
- * Modern floating bottom navigation: a rounded pill that hovers above the
- * content. The selected destination is marked by a single pill indicator that
- * *slides* between slots (a spring, not a snap), while icons and labels fade
- * between their selected and resting colors. The indicator is positioned from
- * the real layout direction, so the slide travels with the row in RTL as well
- * as LTR. The bar draws its own system-navigation inset so the pill never
- * collides with the Android gesture bar.
+ * Lumen floating navigation: a glass capsule that hovers above the bottom edge
+ * instead of being glued to it. The active destination expands into a soft
+ * `primaryContainer` pill with its icon and bold label in the primary accent;
+ * the others rest as quiet outline glyphs. The bar carries the system
+ * navigation inset so the capsule never collides with the gesture pill.
  */
 @Composable
 fun TermChinBottomBar(
@@ -100,101 +92,38 @@ fun TermChinBottomBar(
         .coerceAtLeast(0)
 
     val scheme = MaterialTheme.colorScheme
-    val dark = isDarkTheme()
-    val shape = RoundedCornerShape(28.dp)
-    val glassTop = scheme.surface.copy(alpha = if (dark) 0.86f else 0.90f)
-    val glassBottom = lerp(scheme.surface, scheme.primaryContainer, if (dark) 0.10f else 0.16f)
-        .copy(alpha = if (dark) 0.80f else 0.86f)
-    val borderBrush = Brush.linearGradient(
-        listOf(
-            Color.White.copy(alpha = if (dark) 0.20f else 0.85f),
-            scheme.outlineVariant.copy(alpha = if (dark) 0.45f else 0.55f),
-            scheme.primary.copy(alpha = if (dark) 0.28f else 0.18f),
-        )
-    )
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.navigationBars)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp)
+            .padding(top = 4.dp, bottom = 10.dp),
         contentAlignment = Alignment.Center
     ) {
-        // Aurora glass pill: translucent vertical fill, light-catching gradient
-        // edge and one soft accent-tinted shadow. The selected pill stays on
-        // primaryContainer so its label keeps the guarded onPrimaryContainer
-        // contrast ratio in every palette and both modes.
-        Box(
+        AuroraCard(
             modifier = Modifier
                 .fillMaxWidth()
-                .shadow(
-                    elevation = 14.dp,
-                    shape = shape,
-                    clip = false,
-                    ambientColor = scheme.primary.copy(alpha = if (dark) 0.28f else 0.16f),
-                    spotColor = scheme.primary.copy(alpha = if (dark) 0.22f else 0.12f),
-                )
-                .clip(shape)
-                .background(Brush.verticalGradient(listOf(glassTop, glassBottom)))
-                .border(BorderStroke(1.dp, borderBrush), shape)
+                .height(BAR_HEIGHT)
+                .testTag("main_bottom_nav"),
+            shape = RoundedCornerShape(24.dp),
+            tone = AuroraTone.Glass,
+            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
         ) {
-            BoxWithConstraints(
-                modifier = Modifier
-                    .testTag("main_bottom_nav")
-                    .padding(6.dp)
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                val count = NAV_ENTRIES.size
-                val itemWidth = maxWidth / count
-                // TopStart + a direction-aware offset mirror together under RTL,
-                // so one slot of travel lines the pill up with the Arabic row.
-                val indicatorX by animateDpAsState(
-                    targetValue = itemWidth * selectedIndex,
-                    animationSpec = spring(
-                        // No overshoot: a tab indicator that bounces past its
-                        // slot reads as a toy. A firm ease-out settles in the
-                        // same time but lands exactly on the slot.
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMediumLow
-                    ),
-                    label = "navIndicatorX"
-                )
-                // Drawn before the items so the sliding pill stays behind them.
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .offset(x = indicatorX)
-                        .width(itemWidth)
-                        .height(BAR_HEIGHT)
-                        .clip(RoundedCornerShape(INDICATOR_RADIUS))
-                        .background(scheme.primaryContainer)
-                        .border(
-                            BorderStroke(
-                                1.dp,
-                                Brush.linearGradient(
-                                    listOf(
-                                        scheme.primary.copy(alpha = 0.30f),
-                                        scheme.tertiary.copy(alpha = 0.18f),
-                                    )
-                                )
-                            ),
-                            RoundedCornerShape(INDICATOR_RADIUS)
-                        )
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(BAR_HEIGHT)
-                ) {
-                    NAV_ENTRIES.forEachIndexed { index, entry ->
-                        NavItem(
-                            entry = entry,
-                            selected = index == selectedIndex,
-                            onClick = { onNavigate(entry.destination) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                        )
-                    }
+                NAV_ENTRIES.forEachIndexed { index, entry ->
+                    NavItem(
+                        entry = entry,
+                        selected = index == selectedIndex,
+                        onClick = { onNavigate(entry.destination) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    )
                 }
             }
         }
@@ -208,6 +137,7 @@ private fun NavItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val scheme = MaterialTheme.colorScheme
     val iconScale by animateFloatAsState(
         targetValue = if (selected) 1f else 0.92f,
         animationSpec = spring(
@@ -216,20 +146,26 @@ private fun NavItem(
         ),
         label = "navIconScale"
     )
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) scheme.primaryContainer else Color.Transparent,
+        label = "navPillColor"
+    )
     val contentColor by animateColorAsState(
-        targetValue = if (selected) {
-            MaterialTheme.colorScheme.onPrimaryContainer
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        },
+        targetValue = if (selected) scheme.primary else scheme.onSurfaceVariant,
         label = "navContentColor"
     )
+    val interactionSource = remember { MutableInteractionSource() }
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(INDICATOR_RADIUS))
-            .clickable(onClick = onClick)
-            .testTag(entry.testTag)
-            .padding(vertical = 6.dp),
+            .padding(vertical = 1.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(containerColor)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .testTag(entry.testTag),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
@@ -248,7 +184,7 @@ private fun NavItem(
         Text(
             entry.label,
             style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
             ),
             color = contentColor,
             maxLines = 1

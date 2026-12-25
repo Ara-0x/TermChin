@@ -33,6 +33,8 @@ fun EndTermConfirmDialog(
     AlertDialog(
         modifier = Modifier.testTag("end_term_confirm_dialog"),
         onDismissRequest = onDismiss,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         title = { Text("ثبت پایان ترم", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -82,6 +84,8 @@ fun TermArchiveNameDialog(
     AlertDialog(
         modifier = Modifier.testTag("term_archive_name_dialog"),
         onDismissRequest = onDismiss,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         title = { Text("نام ترم برای آرشیو", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -141,6 +145,8 @@ fun StartNewTermDialog(
     AlertDialog(
         modifier = Modifier.testTag("start_new_term_dialog"),
         onDismissRequest = onDismiss,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         title = { Text("شروع ترم جدید", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

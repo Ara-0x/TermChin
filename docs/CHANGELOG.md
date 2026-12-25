@@ -26,10 +26,19 @@ reminder or widget behaviour changes.
 - **App shell**: `MainActivity` collects `appUiState` and wraps the route
   scaffold in `AuroraBackground`; the bottom bar is a glass pill with gradient
   indicator and border.
+- **v3 "Lumen" visual pass**: every screen (Home, Courses, Add Course,
+  Schedule, Documents, Attendance, Passed Courses, Academic Records, End Term,
+  Settings) plus shared components, dialogs and sheets were redesigned with
+  Prism gradient heroes, Glass cards, tonal rows, pill actions and an ExtraBold
+  Vazirmatn hierarchy. Home's hero now shows a live **Semester Timeline
+  Progress** panel (16 weeks / 112 days) derived from the configured semester
+  start date, with animated ring/bar, elapsed and remaining time, a
+  before-start countdown, a completed state and a not-configured prompt that
+  jumps to Settings.
 - **Docs**: see `docs/UI-ARCHITECTURE.md` for the design-system and contract
   conventions.
 
-Baseline: **66 suites / 441 tests, 0 failures**.
+Baseline: **66 suites / 458 tests, 0 failures**.
 
 ## [2.23.0] (40) — 2026-12-18 planner constraints, full ZIP backup, reminders & widgets
 

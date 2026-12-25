@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,6 +33,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DateRange
@@ -43,8 +45,10 @@ import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -98,6 +102,7 @@ import ir.courseplanner.app.ui.theme.AuroraIconBadge
 import ir.courseplanner.app.ui.theme.AuroraTone
 import ir.courseplanner.app.ui.theme.TermChinDesign
 import ir.courseplanner.app.ui.theme.isDarkTheme
+import ir.courseplanner.app.ui.theme.lumenCanvas
 import ir.courseplanner.app.ui.theme.tinted
 import ir.courseplanner.app.util.JalaliDate
 import ir.courseplanner.app.util.TimetableExporter
@@ -227,6 +232,7 @@ internal fun HomeContent(
     Column(
         modifier = modifier
             .fillMaxSize()
+            .lumenCanvas()
             .verticalScroll(scrollState)
             .padding(horizontal = TermChinDesign.ScreenMargin, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -248,6 +254,23 @@ internal fun HomeContent(
             onStartNewTerm = { onEvent(HomeEvent.RequestStartNewTerm) },
             modifier = Modifier.dashboardEntrance(0)
         )
+
+        // Semester hero: the one gradient focal card on the dashboard. It
+        // answers "how full is my term?" immediately below the greeting.
+        if (hasEnrolled) {
+            OverviewCard(
+                credits = metrics.totalCredits,
+                target = preferences.creditTarget,
+                activeDays = metrics.activeDaysCount,
+                gapMinutes = metrics.totalGapMinutes,
+                courseCount = metrics.totalCourses,
+                onOptimize = { onEvent(HomeEvent.Navigate(AppDestination.SCHEDULE)) },
+                semesterStartEpochDay = preferences.semesterStartEpochDay,
+                nowEpochDay = now.epochDay,
+                onConfigureSemester = { onEvent(HomeEvent.Navigate(AppDestination.SETTINGS)) },
+                modifier = Modifier.dashboardEntrance(1)
+            )
+        }
 
         if (!preferences.isTermActive) {
             InactiveTermCard(
@@ -355,34 +378,25 @@ internal fun HomeContent(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                AuroraIconBadge(
-                                    icon = Icons.Default.Event,
-                                    contentDescription = null,
-                                    size = 32.dp,
-                                    tint = if (hasExamConflict) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "برنامه زمانی امتحانات پایان‌ترم",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.semantics { heading() }
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Column {
-                                    Text(
-                                        text = "برنامه زمانی امتحانات پایان‌ترم",
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.semantics { heading() }
-                                    )
-                                    Text(
-                                        text = buildString {
-                                            append("${JalaliDate.toFaDigits(examList.size)} آزمون ثبت شده")
-                                            if (hasExamConflict) {
-                                                append(" (همراه با تداخل آزمون!)")
-                                            } else if (examWarnings.isNotEmpty()) {
-                                                append(" (${JalaliDate.toFaDigits(examWarnings.size)} هشدار ساعت نامشخص)")
-                                            }
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (hasExamConflict) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline
-                                    )
-                                }
+                                Text(
+                                    text = buildString {
+                                        append("${JalaliDate.toFaDigits(examList.size)} آزمون ثبت شده")
+                                        if (hasExamConflict) {
+                                            append(" (همراه با تداخل آزمون!)")
+                                        } else if (examWarnings.isNotEmpty()) {
+                                            append(" (${JalaliDate.toFaDigits(examWarnings.size)} هشدار ساعت نامشخص)")
+                                        }
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (hasExamConflict) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
 
                             Icon(
@@ -487,43 +501,56 @@ internal fun HomeContent(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        Icons.Default.DateRange,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "تقویم برنامه هفتگی",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.semantics { heading() }
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .weight(1f)
+                            .semantics { heading() }
                     )
-                    Spacer(modifier = Modifier.weight(1f))
-                    // Export lives as bare icons right beside the timetable it
-                    // acts on, not as a full-width card at the page's end.
-                    IconButton(
-                        onClick = { TimetableExporter.copyToClipboard(context, enrolledSections) },
-                        modifier = Modifier.testTag("home_export_copy_button")
+                    // Export lives as quiet circle buttons right beside the
+                    // timetable they act on, never as a separate card.
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
                     ) {
-                        Icon(
-                            Icons.Default.ContentCopy,
-                            contentDescription = "کپی متن برنامه",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(TermChinDesign.IconMd)
-                        )
+                        IconButton(
+                            onClick = { TimetableExporter.copyToClipboard(context, enrolledSections) },
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("home_export_copy_button")
+                        ) {
+                            Icon(
+                                Icons.Default.ContentCopy,
+                                contentDescription = "کپی متن برنامه",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
                     }
-                    IconButton(
-                        onClick = { TimetableExporter.shareSchedule(context, enrolledSections) },
-                        modifier = Modifier.testTag("home_export_share_button")
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
                     ) {
-                        Icon(
-                            Icons.Default.Share,
-                            contentDescription = "اشتراک‌گذاری برنامه",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(TermChinDesign.IconMd)
-                        )
+                        IconButton(
+                            onClick = { TimetableExporter.shareSchedule(context, enrolledSections) },
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("home_export_share_button")
+                        ) {
+                            Icon(
+                                Icons.Default.Share,
+                                contentDescription = "اشتراک‌گذاری برنامه",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
                     }
                 }
                 Box(
@@ -565,20 +592,6 @@ internal fun HomeContent(
             modifier = Modifier.dashboardEntrance(9)
         )
 
-        // C. Compact academic overview, demoted to the very bottom: it is
-        // reference material ("how full is my term?"), not today's plan, so it
-        // never pushes the timetable below the fold.
-        if (hasEnrolled) {
-            OverviewCard(
-                credits = metrics.totalCredits,
-                target = preferences.creditTarget,
-                activeDays = metrics.activeDaysCount,
-                gapMinutes = metrics.totalGapMinutes,
-                courseCount = metrics.totalCourses,
-                onOptimize = { onEvent(HomeEvent.Navigate(AppDestination.SCHEDULE)) },
-                modifier = Modifier.dashboardEntrance(10)
-            )
-        }
 
         Spacer(modifier = Modifier.height(12.dp))
     }
@@ -726,83 +739,122 @@ private fun TodayAttendanceCard(
     val byKey = remember(recordsToday) {
         recordsToday.associateBy { "${it.sectionId}|${it.startTime}" }
     }
+    val scheme = MaterialTheme.colorScheme
     AuroraCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("home_today_attendance"),
         tone = AuroraTone.Glass,
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(18.dp),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                AuroraIconBadge(
-                    icon = Icons.Default.CheckCircle,
-                    contentDescription = null,
-                    size = 30.dp,
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "حضور امروز",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    modifier = Modifier.weight(1f)
-                )
-                Text(
-                    text = "برای ثبت لمس کنید",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "حضور امروز",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                        color = scheme.onSurface,
+                        modifier = Modifier.semantics { heading() }
+                    )
+                    Text(
+                        text = "برای ثبت وضعیت، روی هر کلاس بزنید",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant
+                    )
+                }
             }
-            classes.forEach { item ->
+            Spacer(modifier = Modifier.height(4.dp))
+            classes.forEachIndexed { index, item ->
                 val record = byKey["${item.section.section.id}|${item.session.startTime}"]
                 val started = nowMinutes >= item.session.startMinutes
+                if (index > 0) {
+                    HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.6f))
+                }
+                val badgeBg = when {
+                    record?.status == AttendanceStatus.ABSENT -> scheme.errorContainer
+                    record != null -> scheme.primaryContainer
+                    else -> scheme.surfaceVariant
+                }
+                val badgeTint = when {
+                    record?.status == AttendanceStatus.ABSENT -> scheme.error
+                    record != null -> scheme.primary
+                    else -> scheme.onSurfaceVariant
+                }
+                val actionText = when {
+                    record != null -> record.status.titleFa
+                    !started -> "شروع نشده"
+                    else -> "ثبت حضور"
+                }
+                val actionBg = when {
+                    record?.status == AttendanceStatus.ABSENT -> scheme.errorContainer
+                    record != null -> scheme.primaryContainer
+                    !started -> scheme.surfaceVariant
+                    else -> scheme.primary
+                }
+                val actionFg = when {
+                    record?.status == AttendanceStatus.ABSENT -> scheme.error
+                    record != null -> scheme.primary
+                    !started -> scheme.onSurfaceVariant
+                    else -> scheme.onPrimary
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(TermChinDesign.MicroShape)
+                        .clip(TermChinDesign.ControlShape)
                         .clickable(enabled = started) { onMark(item) }
-                        .background(
-                            if (record != null) {
-                                when (record.status) {
-                                    AttendanceStatus.ABSENT -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)
-                                    else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
-                                }
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.20f)
-                            }
-                        )
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                        .padding(vertical = 8.dp, horizontal = 2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(badgeBg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            when {
+                                record?.status == AttendanceStatus.ABSENT -> Icons.Default.WarningAmber
+                                record != null -> Icons.Default.Check
+                                else -> Icons.Default.Schedule
+                            },
+                            contentDescription = null,
+                            tint = badgeTint,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = item.section.courseName,
-                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                            color = scheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = "${JalaliDate.toFaDigits(item.session.startTime)} تا ${JalaliDate.toFaDigits(item.session.endTime)}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = scheme.onSurfaceVariant
                         )
                     }
-                    Text(
-                        text = when {
-                            record != null -> record.status.titleFa
-                            !started -> "شروع نشده"
-                            else -> "ثبت حضور"
-                        },
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = when {
-                            record?.status == AttendanceStatus.ABSENT -> MaterialTheme.colorScheme.error
-                            record != null -> MaterialTheme.colorScheme.primary
-                            !started -> MaterialTheme.colorScheme.outline
-                            else -> MaterialTheme.colorScheme.primary
-                        }
-                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(TermChinDesign.PillShape)
+                            .background(actionBg)
+                            .padding(horizontal = 11.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = actionText,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = actionFg,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }
@@ -817,29 +869,40 @@ private fun PassedCoursesShortcutCard(
     onOpen: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val scheme = MaterialTheme.colorScheme
     AuroraCard(
         modifier = modifier
             .fillMaxWidth()
             .clip(TermChinDesign.CardShape)
             .clickable(onClick = onOpen)
             .testTag("home_passed_courses"),
-        tone = AuroraTone.Glass,
+        tone = AuroraTone.Quiet,
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 12.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AuroraIconBadge(
-                icon = Icons.Default.School,
-                contentDescription = null,
-                size = 36.dp,
-            )
-            Spacer(modifier = Modifier.width(10.dp))
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(scheme.surface),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Default.School,
+                    contentDescription = null,
+                    tint = scheme.primary,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(11.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "دروس پاس‌شده",
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = scheme.onSurface
                 )
                 Text(
                     text = if (courseCount == 0) {
@@ -848,15 +911,23 @@ private fun PassedCoursesShortcutCard(
                         "${JalaliDate.toFaDigits(courseCount)} درس • ${JalaliDate.toFaDigits(totalCredits)} واحد"
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = scheme.onSurfaceVariant
                 )
             }
-            Icon(
-                Icons.AutoMirrored.Filled.ArrowForward,
-                contentDescription = "باز کردن دروس پاس‌شده",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp)
-            )
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(scheme.primary),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = "باز کردن دروس پاس‌شده",
+                    tint = scheme.onPrimary,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
         }
     }
 }
@@ -884,23 +955,31 @@ private fun InactiveTermCard(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                AuroraIconBadge(
-                    icon = Icons.Default.Flag,
-                    contentDescription = null,
-                    size = 34.dp,
-                    tint = MaterialTheme.colorScheme.secondary,
-                )
-                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surface),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Default.Flag,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(11.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "ترم فعالی ندارید",
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                     Text(
                         text = "ترم قبلی آرشیو شده و اطلاعاتش در سوابق تحصیلی محفوظ است.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
                     )
                 }
             }
@@ -1013,182 +1092,195 @@ internal fun DashboardHeader(
     } else {
         "${JalaliDate.toFaDigits(credits)} واحد"
     }
-    // Aurora hero header: a soft primary→secondary→tertiary wash with a
-    // light-catching edge. Text stays on onPrimaryContainer, whose contrast is
-    // guarded by AppThemePaletteTest in every palette and both modes.
-    val headerColor = MaterialTheme.colorScheme.tinted(
-        MaterialTheme.colorScheme.primaryContainer,
-        0.55f
-    )
-    AuroraCard(
+    // Lumen masthead: set directly on the ambient canvas, never inside a
+    // coloured slab. The date rides a soft primary capsule, the greeting
+    // carries the page in ExtraBold ink, and the menu is a quiet glass circle.
+    val scheme = MaterialTheme.colorScheme
+    val primary = scheme.primary
+    Column(
         modifier = modifier
             .fillMaxWidth()
             .testTag("home_header_card"),
-        tone = AuroraTone.Hero,
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(18.dp),
     ) {
-        Column(
+        Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalAlignment = Alignment.Top
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                Row(
+                    modifier = Modifier
+                        .clip(TermChinDesign.PillShape)
+                        .background(scheme.primaryContainer)
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Icon(
+                        Icons.Default.Event,
+                        contentDescription = null,
+                        tint = primary,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
                     Text(
                         text = dateLabel,
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.primary,
+                        color = scheme.onPrimaryContainer,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        text = greetingFa(now.nowMinutes, studentName),
-                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.semantics { heading() }
-                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = greetingFa(now.nowMinutes, studentName),
+                    style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.ExtraBold),
+                    color = scheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.semantics { heading() }
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = metaLine,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
 
-                    Text(
-                        text = metaLine,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+            Spacer(modifier = Modifier.width(8.dp))
+
+            Box {
+                IconButton(
+                    onClick = { showTermMenu = true },
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(scheme.surface)
+                        .border(
+                            1.dp,
+                            scheme.outlineVariant.copy(alpha = 0.8f),
+                            CircleShape
+                        )
+                        .testTag("home_term_menu_button")
+                ) {
+                    Icon(
+                        Icons.Default.MoreVert,
+                        contentDescription = "مدیریت ترم",
+                        tint = scheme.onSurfaceVariant
                     )
                 }
-
-                Spacer(modifier = Modifier.width(8.dp))
-
-                Box {
-                    IconButton(
-                        onClick = { showTermMenu = true },
-                        modifier = Modifier
-                            .size(TermChinDesign.IconButtonSize)
-                            .testTag("home_term_menu_button")
-                    ) {
-                        Icon(
-                            Icons.Default.MoreVert,
-                            contentDescription = "مدیریت ترم",
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = showTermMenu,
-                        onDismissRequest = { showTermMenu = false }
-                    ) {
-                        if (isTermActive) {
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        if (hasCurrentTermCourses) "ثبت پایان ترم"
-                                        else "ثبت پایان ترم (بدون درس)"
-                                    )
-                                },
-                                leadingIcon = { Icon(Icons.Default.Flag, contentDescription = null) },
-                                enabled = hasCurrentTermCourses,
-                                onClick = {
-                                    showTermMenu = false
-                                    onEndTerm()
-                                }
-                            )
-                        } else {
-                            DropdownMenuItem(
-                                text = { Text("شروع ترم جدید") },
-                                leadingIcon = { Icon(Icons.Default.PlayArrow, contentDescription = null) },
-                                onClick = {
-                                    showTermMenu = false
-                                    onStartNewTerm()
-                                }
-                            )
-                        }
+                DropdownMenu(
+                    expanded = showTermMenu,
+                    onDismissRequest = { showTermMenu = false }
+                ) {
+                    if (isTermActive) {
                         DropdownMenuItem(
-                            text = { Text("سوابق تحصیلی") },
-                            leadingIcon = { Icon(Icons.Default.History, contentDescription = null) },
+                            text = {
+                                Text(
+                                    if (hasCurrentTermCourses) "ثبت پایان ترم"
+                                    else "ثبت پایان ترم (بدون درس)"
+                                )
+                            },
+                            leadingIcon = { Icon(Icons.Default.Flag, contentDescription = null) },
+                            enabled = hasCurrentTermCourses,
                             onClick = {
                                 showTermMenu = false
-                                onAcademicRecords()
+                                onEndTerm()
+                            }
+                        )
+                    } else {
+                        DropdownMenuItem(
+                            text = { Text("شروع ترم جدید") },
+                            leadingIcon = { Icon(Icons.Default.PlayArrow, contentDescription = null) },
+                            onClick = {
+                                showTermMenu = false
+                                onStartNewTerm()
                             }
                         )
                     }
-                }
-
-            }
-
-            // The two time facts that used to compete with the greeting: the
-            // academic week and the credit load, both as quiet chips. A week
-            // number belongs to a running term only — after «پایان ترم» the
-            // archived week would be stale, so the chip is removed and the
-            // InactiveTermCard below explains what happened.
-            FlowRow(
-                modifier = Modifier.testTag("home_header_date_row"),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (isTermActive) {
-                    HeaderChip(
-                        containerColor = headerColor,
-                        icon = Icons.Default.Event,
-                        text = weekLabel
+                    DropdownMenuItem(
+                        text = { Text("سوابق تحصیلی") },
+                        leadingIcon = { Icon(Icons.Default.History, contentDescription = null) },
+                        onClick = {
+                            showTermMenu = false
+                            onAcademicRecords()
+                        }
                     )
                 }
-                HeaderChip(containerColor = headerColor, text = creditsLabel)
             }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // The two time facts that qualify the greeting: academic week (only
+        // while a term runs — an archived week would be stale) and the credit
+        // load. The label sits beside the chip, aligned to the rail below.
+        FlowRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("home_header_date_row"),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (isTermActive) {
+                HeaderChip(
+                    text = weekLabel,
+                    icon = Icons.Default.Event,
+                    emphasized = true
+                )
+            }
+            HeaderChip(
+                text = creditsLabel,
+                icon = Icons.Default.School
+            )
         }
     }
 }
 
-/**
- * Quiet chip used inside the header: one layer lighter than [containerColor],
- * with the accent reserved for the leading glyph. In light mode that means
- * blending toward the page surface; in dark mode a small white overlay —
- * Material's elevation convention — so the chip still reads as raised instead
- * of turning into a near-black hole punched in the tinted card.
- */
+/** Quiet glass capsule chip on the canvas masthead. */
 @Composable
 private fun HeaderChip(
-    containerColor: Color,
     text: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector? = null
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    emphasized: Boolean = false
 ) {
-    val chipColor = if (isDarkTheme()) {
-        lerp(containerColor, Color.White, 0.12f)
-    } else {
-        lerp(containerColor, MaterialTheme.colorScheme.surface, 0.62f)
-    }
-    Surface(
-        shape = TermChinDesign.PillShape,
-        // A touch lighter than the header it sits on, but still an opaque
-        // colour so it never picks up the host window's tone.
-        color = chipColor
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (icon != null) {
-                Icon(
-                    icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(14.dp)
+    val scheme = MaterialTheme.colorScheme
+    val container = if (emphasized) scheme.primaryContainer else scheme.surface
+    val ink = if (emphasized) scheme.onPrimaryContainer else scheme.onSurface
+    Row(
+        modifier = Modifier
+            .clip(TermChinDesign.PillShape)
+            .background(container)
+            .then(
+                if (emphasized) Modifier else Modifier.border(
+                    1.dp,
+                    scheme.outlineVariant.copy(alpha = 0.8f),
+                    TermChinDesign.PillShape
                 )
-                Spacer(modifier = Modifier.width(6.dp))
-            }
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
             )
+            .padding(horizontal = 11.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (icon != null) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = scheme.primary,
+                modifier = Modifier.size(14.dp)
+            )
+            Spacer(modifier = Modifier.width(5.dp))
         }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+            color = ink,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -1214,15 +1306,24 @@ internal fun GuidedEmptyState(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            AuroraIconBadge(
-                icon = Icons.Default.School,
-                contentDescription = null,
-                size = 52.dp,
-            )
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Default.School,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(27.dp)
+                )
+            }
 
             Text(
                 text = "برنامه کلاسی شما خالی است",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.semantics { heading() }
             )
@@ -1275,14 +1376,14 @@ private fun GuidedStepRow(
     ) {
         Surface(
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceVariant,
+            color = MaterialTheme.colorScheme.primaryContainer,
             modifier = Modifier.size(30.dp)
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Text(
                     text = number,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary
                 )
             }
         }
@@ -1340,24 +1441,32 @@ internal fun ContextualSetupCard(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AuroraIconBadge(
-                icon = Icons.Default.AutoAwesome,
-                contentDescription = null,
-                size = 34.dp,
-                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-            )
-            Spacer(modifier = Modifier.width(10.dp))
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surface),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Default.AutoAwesome,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(11.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "\u0627\u062a\u0645\u0627\u0645 \u062a\u0646\u0638\u06cc\u0645\u0627\u062a \u0646\u06cc\u0645\u200c\u0633\u0627\u0644",
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                     maxLines = 2
                 )
                 Text(
                     text = "\u062f\u0631\u0633\u200c\u0647\u0627 \u0627\u0646\u062a\u062e\u0627\u0628 \u0648 \u0628\u0631\u0646\u0627\u0645\u0647 \u0631\u0627 \u0646\u0647\u0627\u06cc\u06cc \u06a9\u0646\u06cc\u062f",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
                     maxLines = 2
                 )
             }

@@ -126,7 +126,10 @@ import ir.courseplanner.app.ui.components.AdvancedDeleteDialog
 import ir.courseplanner.app.ui.components.PageHeader
 import ir.courseplanner.app.ui.presentation.settings.SettingsEvent
 import ir.courseplanner.app.ui.presentation.settings.SettingsUiState
+import ir.courseplanner.app.ui.theme.AuroraCard
 import ir.courseplanner.app.ui.theme.AuroraSurface
+import ir.courseplanner.app.ui.theme.AuroraTone
+import ir.courseplanner.app.ui.theme.lumenCanvas
 import ir.courseplanner.app.ui.theme.TermChinDesign
 import ir.courseplanner.app.ui.theme.isDarkTheme
 import ir.courseplanner.app.ui.theme.paletteOf
@@ -166,16 +169,24 @@ private fun SettingsCategoryTitle(
     title: String
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(
-            icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(20.dp)
-        )
-        Spacer(modifier = Modifier.width(8.dp))
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(TermChinDesign.RowShape)
+                .background(MaterialTheme.colorScheme.primaryContainer),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(19.dp)
+            )
+        }
+        Spacer(modifier = Modifier.width(10.dp))
         Text(
             text = title,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.semantics { heading() }
         )
@@ -260,7 +271,7 @@ private fun SettingsSoftButton(
     Button(
         onClick = onClick,
         modifier = modifier.heightIn(min = height),
-        shape = TermChinDesign.RowShape,
+        shape = TermChinDesign.PillShape,
         colors = ButtonDefaults.buttonColors(
             containerColor = containerColor,
             contentColor = contentColor
@@ -273,19 +284,19 @@ private fun SettingsSoftButton(
 /** A compact index of the six categories: tap a tile to scroll straight there. */
 @Composable
 private fun SettingsQuickNav(onJump: (Int) -> Unit) {
-    AuroraSurface(
+    AuroraCard(
         modifier = Modifier.fillMaxWidth(),
         shape = TermChinDesign.CardShape,
-        color = MaterialTheme.colorScheme.surface,
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+        tone = AuroraTone.Glass,
+        contentPadding = PaddingValues(14.dp)
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
                 text = "دسترسی سریع",
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             SETTINGS_SHORTCUTS.chunked(3).forEach { rowItems ->
@@ -300,16 +311,16 @@ private fun SettingsQuickNav(onJump: (Int) -> Unit) {
                                 .clip(TermChinDesign.RowShape)
                                 .clickable { onJump(shortcut.index) }
                                 .testTag("settings_nav_${shortcut.index}")
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
-                                .padding(vertical = 9.dp),
+                                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
+                                .padding(vertical = 11.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Icon(
                                 shortcut.icon,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(19.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                             Text(
                                 text = shortcut.label,
@@ -531,6 +542,7 @@ internal fun SettingsContent(
     Column(
         modifier = modifier
             .fillMaxSize()
+            .lumenCanvas()
             .verticalScroll(scrollState)
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -579,14 +591,14 @@ internal fun SettingsContent(
         SettingsQuickNav(onJump = jumpToSection)
 
         // ظاهر و شخصی‌سازی
-        AuroraSurface(
+        AuroraCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("settings_section_appearance")
                 .onGloballyPositioned { sectionOffsets[0] = it.positionInParent().y.toInt() },
             shape = TermChinDesign.CardShape,
-            color = MaterialTheme.colorScheme.surface,
-            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            tone = AuroraTone.Glass,
+            contentPadding = PaddingValues(0.dp)
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -630,9 +642,12 @@ internal fun SettingsContent(
                             leadingIcon = {
                                 Icon(icon, contentDescription = null, modifier = Modifier.size(15.dp))
                             },
+                            shape = TermChinDesign.PillShape,
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant
                             ),
                             modifier = Modifier.weight(1f)
                         )
@@ -680,14 +695,14 @@ internal fun SettingsContent(
 
 
         // برنامه هفتگی
-        AuroraSurface(
+        AuroraCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("settings_section_timetable")
                 .onGloballyPositioned { sectionOffsets[1] = it.positionInParent().y.toInt() },
             shape = TermChinDesign.CardShape,
-            color = MaterialTheme.colorScheme.surface,
-            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            tone = AuroraTone.Glass,
+            contentPadding = PaddingValues(0.dp)
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -764,9 +779,12 @@ internal fun SettingsContent(
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
                                     )
                                 },
+                                shape = TermChinDesign.PillShape,
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant
                                 ),
                                 modifier = Modifier.weight(1f)
                             )
@@ -827,14 +845,14 @@ internal fun SettingsContent(
         // هیچ ذخیره‌سازی یا منطق تازه‌ای اضافه نشده؛ فقط ورودی دیگری به
         // [state.optimizationPreference] است تا انتخاب کاربر در تمام
         // صفحات هماهنگ بماند.
-        AuroraSurface(
+        AuroraCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("settings_section_selection")
                 .onGloballyPositioned { sectionOffsets[2] = it.positionInParent().y.toInt() },
             shape = TermChinDesign.CardShape,
-            color = MaterialTheme.colorScheme.surface,
-            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            tone = AuroraTone.Glass,
+            contentPadding = PaddingValues(0.dp)
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -869,10 +887,12 @@ internal fun SettingsContent(
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
                                 )
                             },
-                            shape = TermChinDesign.ControlShape,
+                            shape = TermChinDesign.PillShape,
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         )
                     }
@@ -886,14 +906,14 @@ internal fun SettingsContent(
         }
 
         // اطلاعات دانشجو و ترم
-        AuroraSurface(
+        AuroraCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("settings_section_profile")
                 .onGloballyPositioned { sectionOffsets[3] = it.positionInParent().y.toInt() },
             shape = TermChinDesign.CardShape,
-            color = MaterialTheme.colorScheme.surface,
-            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            tone = AuroraTone.Glass,
+            contentPadding = PaddingValues(0.dp)
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -935,12 +955,13 @@ internal fun SettingsContent(
                 // Profile Summary Card
                 AuroraSurface(
                     shape = TermChinDesign.RowShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    border = null,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
                         val savedStart = preferences.semesterStartEpochDay
                             ?.let { JalaliDate.fromEpochDay(it) }
@@ -1076,13 +1097,13 @@ internal fun SettingsContent(
 
 
         // یادآوری‌ها و ویجت‌ها: یادآوری کلاس و امتحان + راهنمای ویجت صفحه اصلی
-        AuroraSurface(
+        AuroraCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("settings_section_notifications"),
             shape = TermChinDesign.CardShape,
-            color = MaterialTheme.colorScheme.surface,
-            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            tone = AuroraTone.Glass,
+            contentPadding = PaddingValues(0.dp)
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -1178,9 +1199,12 @@ internal fun SettingsContent(
                                 )
                             },
                             modifier = Modifier.testTag("reminder_lead_${minutes}_chip"),
+                            shape = TermChinDesign.PillShape,
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         )
                     }
@@ -1203,14 +1227,14 @@ internal fun SettingsContent(
             subtitle = "ورود، خروجی، اشتراک‌گذاری و پاک‌سازی اطلاعات آفلاین",
             modifier = Modifier.testTag("settings_group_data")
         )
-        AuroraSurface(
+        AuroraCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("settings_section_import")
                 .onGloballyPositioned { sectionOffsets[4] = it.positionInParent().y.toInt() },
             shape = TermChinDesign.CardShape,
-            color = MaterialTheme.colorScheme.surface,
-            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            tone = AuroraTone.Glass,
+            contentPadding = PaddingValues(0.dp)
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -1300,8 +1324,9 @@ internal fun SettingsContent(
                 // The saved "presented courses" page becomes a hidden catalog;
                 // courses are added to "my courses" later by entering their code.
                 AuroraSurface(
-                    shape = TermChinDesign.ControlShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                    shape = TermChinDesign.RowShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    border = null,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -1355,13 +1380,13 @@ internal fun SettingsContent(
         }
 
         // مدیریت داده‌ها — خروجی و پشتیبان
-        AuroraSurface(
+        AuroraCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("settings_section_export"),
             shape = TermChinDesign.CardShape,
-            color = MaterialTheme.colorScheme.surface,
-            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            tone = AuroraTone.Glass,
+            contentPadding = PaddingValues(0.dp)
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -1480,13 +1505,13 @@ internal fun SettingsContent(
         }
 
         // مدیریت داده‌ها — پاک‌سازی داده‌ها
-        AuroraSurface(
+        AuroraCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("settings_section_cleanup"),
             shape = TermChinDesign.CardShape,
-            color = MaterialTheme.colorScheme.surface,
-            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            tone = AuroraTone.Glass,
+            contentPadding = PaddingValues(0.dp)
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -1544,14 +1569,14 @@ internal fun SettingsContent(
         Spacer(modifier = Modifier.height(8.dp))
 
         // درباره و اطلاعات برنامه: نسخه واقعی بیلد و راهنمای کوتاه استفاده.
-        AuroraSurface(
+        AuroraCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("settings_section_about")
                 .onGloballyPositioned { sectionOffsets[5] = it.positionInParent().y.toInt() },
             shape = TermChinDesign.CardShape,
-            color = MaterialTheme.colorScheme.surface,
-            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            tone = AuroraTone.Glass,
+            contentPadding = PaddingValues(0.dp)
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -1571,10 +1596,11 @@ internal fun SettingsContent(
                 AuroraSurface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = TermChinDesign.RowShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    border = null
                 ) {
                     Column(
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier.padding(14.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
@@ -1821,10 +1847,12 @@ internal fun ExportTextDialog(
         }
         AlertDialog(
             onDismissRequest = onDismiss,
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold)
                 )
             },
             text = {
@@ -1879,6 +1907,8 @@ internal fun BackupRestoreConfirmDialog(
     val counts = archive.manifest.counts
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         modifier = Modifier.testTag("restore_backup_dialog"),
         title = {
             Text(
@@ -1899,10 +1929,11 @@ internal fun BackupRestoreConfirmDialog(
                 AuroraSurface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = TermChinDesign.RowShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    border = null
                 ) {
                     Column(
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         BackupCountLine("دروس", counts.courses)
@@ -1979,6 +2010,8 @@ private fun ImportTextDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         title = {
             Text(text = title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
         },
@@ -2057,6 +2090,8 @@ internal fun EditProfileDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         title = {
             Text(
                 text = "ویرایش اطلاعات دانشجو",
@@ -2162,6 +2197,8 @@ internal fun EditSemesterStartDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         title = {
             Text(
                 text = "شروع ترم و هفته اول",
@@ -2283,12 +2320,12 @@ private fun PaletteCard(
             )
             .testTag("theme_palette_${theme.id}"),
         shape = TermChinDesign.CardShape,
-        color = if (selected) activeScheme.primaryContainer.copy(alpha = 0.55f)
-        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
+        color = if (selected) activeScheme.primaryContainer.copy(alpha = 0.65f)
+        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
         border = androidx.compose.foundation.BorderStroke(
-            if (selected) 1.5.dp else 1.dp,
+            if (selected) 2.dp else 1.dp,
             if (selected) activeScheme.primary
-            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
         )
     ) {
         Column(

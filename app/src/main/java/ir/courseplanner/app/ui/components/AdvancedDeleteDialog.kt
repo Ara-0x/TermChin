@@ -76,6 +76,8 @@ fun AdvancedDeleteDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         title = { Text("پاک‌سازی پیشرفته", fontWeight = FontWeight.Bold) },
         text = {
             Column(

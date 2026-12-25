@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues as LayoutPaddingValues
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -114,7 +115,9 @@ import ir.courseplanner.app.ui.components.PageHeader
 import ir.courseplanner.app.ui.presentation.documents.DocumentsEvent
 import ir.courseplanner.app.ui.presentation.documents.DocumentsUiState
 import ir.courseplanner.app.ui.screens.courses.FilterLabelRow
+import ir.courseplanner.app.ui.theme.AuroraCard
 import ir.courseplanner.app.ui.theme.AuroraSurface
+import ir.courseplanner.app.ui.theme.AuroraTone
 import ir.courseplanner.app.ui.theme.TermChinDesign
 import ir.courseplanner.app.util.JalaliDate
 import java.util.Calendar
@@ -185,6 +188,8 @@ internal fun DocumentsContent(
                     text = { Text("افزودن جزوه / سند", fontWeight = FontWeight.Bold) },
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
+                    shape = TermChinDesign.PillShape,
+                    elevation = androidx.compose.material3.FloatingActionButtonDefaults.elevation(defaultElevation = 4.dp),
                     modifier = Modifier.testTag("fab_add_document")
                 )
             }
@@ -251,8 +256,13 @@ internal fun DocumentsContent(
                     },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
+                        unfocusedBorderColor = Color.Transparent,
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        cursorColor = MaterialTheme.colorScheme.primary
                     ),
                     shape = TermChinDesign.ControlShape
                 )
@@ -281,7 +291,8 @@ internal fun DocumentsContent(
                             FilterChip(
                                 selected = selectedCourseId == null,
                                 onClick = { onEvent(DocumentsEvent.SelectCourseFilter(null)) },
-                                shape = TermChinDesign.ControlShape,
+                                shape = TermChinDesign.PillShape,
+                                border = null,
                                 colors = docFilterChipColors(),
                                 label = { Text("همه دروس (${allDocs.size})", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false) }
                             )
@@ -291,7 +302,8 @@ internal fun DocumentsContent(
                             FilterChip(
                                 selected = selectedCourseId == course.id,
                                 onClick = { onEvent(DocumentsEvent.SelectCourseFilter(course.id)) },
-                                shape = TermChinDesign.ControlShape,
+                                shape = TermChinDesign.PillShape,
+                                border = null,
                                 colors = docFilterChipColors(),
                                 label = {
                                     Text("${course.name} ($docCountForCourse)", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
@@ -315,7 +327,8 @@ internal fun DocumentsContent(
                             FilterChip(
                                 selected = selectedCategory == null,
                                 onClick = { onEvent(DocumentsEvent.SelectCategoryFilter(null)) },
-                                shape = TermChinDesign.ControlShape,
+                                shape = TermChinDesign.PillShape,
+                                border = null,
                                 colors = docFilterChipColors(),
                                 label = { Text("همه دسته‌ها", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false) }
                             )
@@ -324,7 +337,8 @@ internal fun DocumentsContent(
                             FilterChip(
                                 selected = selectedCategory == cat,
                                 onClick = { onEvent(DocumentsEvent.SelectCategoryFilter(cat)) },
-                                shape = TermChinDesign.ControlShape,
+                                shape = TermChinDesign.PillShape,
+                                border = null,
                                 colors = docFilterChipColors(),
                                 label = { Text(cat.titleFa, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false) }
                             )
@@ -478,6 +492,8 @@ internal fun DocumentsContent(
     docToDelete?.let { doc ->
         AlertDialog(
             onDismissRequest = { docToDelete = null },
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("حذف جزوه یا سند", fontWeight = FontWeight.Bold) },
             text = { Text("آیا از حذف «${doc.title}» اطمینان دارید؟ این عملیات غیرقابل بازگشت است.") },
             confirmButton = {
@@ -521,18 +537,19 @@ private fun DocumentItemCard(
     // Same card language as the Courses screen (Surface + hairline border +
     // shared card shape). No shadow: elevation is reserved for things that
     // float (FAB), not for list rows.
-    AuroraSurface(
+    val scheme = MaterialTheme.colorScheme
+    AuroraCard(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("doc_card_${doc.id}"),
         shape = TermChinDesign.CardShape,
-        color = MaterialTheme.colorScheme.surface,
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+        tone = AuroraTone.Glass,
+        contentPadding = LayoutPaddingValues(0.dp)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 14.dp)
+                .padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 16.dp)
         ) {
             Row(modifier = Modifier.fillMaxWidth()) {
                 Column(
@@ -543,7 +560,7 @@ private fun DocumentItemCard(
                     // Title first: the document's name is what the user scans.
                     Text(
                         text = doc.title,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
@@ -551,7 +568,13 @@ private fun DocumentItemCard(
 
                     Spacer(modifier = Modifier.height(4.dp))
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier
+                            .clip(TermChinDesign.PillShape)
+                            .background(scheme.surfaceVariant.copy(alpha = 0.7f))
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Box(
                             modifier = Modifier
                                 .size(7.dp)
@@ -561,7 +584,7 @@ private fun DocumentItemCard(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "${doc.category.titleFa} • ${course.name}",
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -653,11 +676,12 @@ private fun DocumentItemCard(
             if (doc.contentNotes.isNotBlank()) {
                 Spacer(modifier = Modifier.height(10.dp))
                 AuroraSurface(
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                    color = scheme.surfaceVariant.copy(alpha = 0.55f),
                     shape = TermChinDesign.ControlShape,
+                    border = null,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(end = 10.dp)
+                        .padding(end = 12.dp)
                 ) {
                     Column(modifier = Modifier.padding(10.dp)) {
                         Text(
@@ -717,8 +741,8 @@ private fun DocumentItemCard(
                         .fillMaxWidth()
                         .padding(end = 10.dp)
                         .clip(TermChinDesign.RowShape)
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-                        .padding(start = 10.dp, top = 6.dp, bottom = 6.dp, end = 2.dp),
+                        .background(scheme.surfaceVariant.copy(alpha = 0.6f))
+                        .padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
@@ -778,12 +802,13 @@ private fun BookmarkFilterChip(
 ) {
     AuroraSurface(
         onClick = onClick,
-        shape = TermChinDesign.ControlShape,
+        shape = TermChinDesign.PillShape,
         color = if (selected) {
             MaterialTheme.colorScheme.primaryContainer
         } else {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
         },
+        border = null,
         modifier = Modifier.testTag("doc_bookmark_filter")
     ) {
         Row(
@@ -819,7 +844,9 @@ private fun BookmarkFilterChip(
 @Composable
 private fun docFilterChipColors() = FilterChipDefaults.filterChipColors(
     selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+    labelColor = MaterialTheme.colorScheme.onSurfaceVariant
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -902,8 +929,8 @@ private fun AddEditDocumentDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(16.dp),
-            shape = TermChinDesign.CardShape,
-            color = MaterialTheme.colorScheme.surface,
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
         ) {
             Column(
                 modifier = Modifier

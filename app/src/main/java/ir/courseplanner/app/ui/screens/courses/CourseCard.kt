@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -76,7 +77,9 @@ import ir.courseplanner.app.data.model.WeekType
 import ir.courseplanner.app.data.model.Conflict
 import ir.courseplanner.app.ui.theme.TermChinDesign
 import ir.courseplanner.app.util.JalaliDate
+import ir.courseplanner.app.ui.theme.AuroraCard
 import ir.courseplanner.app.ui.theme.AuroraSurface
+import ir.courseplanner.app.ui.theme.AuroraTone
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -99,13 +102,14 @@ internal fun CourseCard(
     val course = courseWithSections.course
     val sectionsWithDetails = sections
 
-    AuroraSurface(
+    val scheme = MaterialTheme.colorScheme
+    AuroraCard(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("course_card_${course.code}"),
         shape = TermChinDesign.CardShape,
-        color = MaterialTheme.colorScheme.surface,
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+        tone = AuroraTone.Glass,
+        contentPadding = PaddingValues(0.dp)
     ) {
         Row(
             modifier = Modifier
@@ -116,7 +120,7 @@ internal fun CourseCard(
             // group row below, so a coloured edge only painted every card blue.
             Column(modifier = Modifier
                 .weight(1f)
-                .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 14.dp)
+                .padding(horizontal = 16.dp, vertical = 14.dp)
             ) {
             // Course Header
             // Layout contract: the name owns the first line (up to two lines),
@@ -129,7 +133,7 @@ internal fun CourseCard(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = course.name,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -159,14 +163,14 @@ internal fun CourseCard(
                     ) {
                         Box(
                             modifier = Modifier
-                                .clip(TermChinDesign.MicroShape)
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
-                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                                .clip(TermChinDesign.PillShape)
+                                .background(scheme.primaryContainer)
+                                .padding(horizontal = 9.dp, vertical = 3.dp)
                         ) {
                             Text(
                                 text = "${JalaliDate.toFaDigits(course.credits)} واحد",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = scheme.onPrimaryContainer,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 softWrap = false
@@ -179,14 +183,14 @@ internal fun CourseCard(
                         if (isPassed) {
                             Box(
                                 modifier = Modifier
-                                    .clip(TermChinDesign.MicroShape)
-                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
-                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                                    .clip(TermChinDesign.PillShape)
+                                    .background(scheme.surfaceVariant)
+                                    .padding(horizontal = 9.dp, vertical = 3.dp)
                             ) {
                                 Text(
                                     text = "قبلاً پاس شده",
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = scheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     softWrap = false
@@ -195,26 +199,27 @@ internal fun CourseCard(
                         }
 
                         // Documents & Pamphlets shortcut chip
-                        AuroraSurface(
-                            shape = TermChinDesign.MicroShape,
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.clickable { onOpenDocuments() }
+                        Box(
+                            modifier = Modifier
+                                .clip(TermChinDesign.PillShape)
+                                .background(scheme.secondaryContainer)
+                                .clickable { onOpenDocuments() }
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Description,
                                     contentDescription = "اسناد درس",
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    tint = scheme.onSecondaryContainer,
                                     modifier = Modifier.size(12.dp)
                                 )
                                 Spacer(modifier = Modifier.width(3.dp))
                                 Text(
                                     text = if (docCount > 0) "${JalaliDate.toFaDigits(docCount)} جزوه" else "+ جزوه",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
+                                    color = scheme.onSecondaryContainer,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     softWrap = false
@@ -255,20 +260,24 @@ internal fun CourseCard(
                 // chip between the chips and the edit/delete icons — it read as
                 // one more tag. A labelled switch states the setting plainly.
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(TermChinDesign.ControlShape)
+                        .background(scheme.surfaceVariant.copy(alpha = 0.55f))
+                        .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         Icons.Default.AutoAwesome,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = scheme.primary,
                         modifier = Modifier.size(16.dp)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "در برنامه‌ساز",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = scheme.onSurface,
                         modifier = Modifier.weight(1f)
                     )
                     Switch(
@@ -295,9 +304,9 @@ internal fun CourseCard(
             )
             val expanderColor by animateColorAsState(
                 targetValue = if (sectionsExpanded) {
-                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                    scheme.primaryContainer.copy(alpha = 0.55f)
                 } else {
-                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f)
+                    scheme.surfaceVariant.copy(alpha = 0.55f)
                 },
                 label = "sectionsExpanderColor"
             )
@@ -305,14 +314,7 @@ internal fun CourseCard(
             AuroraSurface(
                 shape = TermChinDesign.RowShape,
                 color = expanderColor,
-                border = androidx.compose.foundation.BorderStroke(
-                    1.dp,
-                    if (sectionsExpanded) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
-                    } else {
-                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                    }
-                ),
+                border = null,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -449,9 +451,9 @@ internal fun SectionItem(
 
     val bgColor by animateColorAsState(
         targetValue = when {
-            isEnrolled -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f)
-            conflict != null -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.12f)
-            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+            isEnrolled -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+            conflict != null -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
+            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
         },
         label = "bgColor"
     )
@@ -459,10 +461,10 @@ internal fun SectionItem(
     AuroraSurface(
         shape = TermChinDesign.RowShape,
         color = bgColor,
-        border = androidx.compose.foundation.BorderStroke(1.dp, borderColor),
+        border = null,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(10.dp)) {
+        Column(modifier = Modifier.padding(12.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
