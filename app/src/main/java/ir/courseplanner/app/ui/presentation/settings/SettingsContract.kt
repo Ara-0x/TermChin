@@ -34,6 +34,7 @@ sealed interface SettingsEvent : UiEvent {
     data class SetTimetableDensity(val density: TimetableDensity) : SettingsEvent
     data class SetSemesterStartEpochDay(val epochDay: Long?) : SettingsEvent
     data class SetFirstWeekIsOdd(val firstWeekIsOdd: Boolean) : SettingsEvent
+    data class SetSemesterWeeks(val weeks: Int) : SettingsEvent
     data class SetOptimizationPreference(val preference: OptimizationPreference) : SettingsEvent
     data class SetAbsenceLimit(val limit: Int) : SettingsEvent
     data class SetNotificationsEnabled(val enabled: Boolean) : SettingsEvent
@@ -69,6 +70,7 @@ sealed interface SettingsEvent : UiEvent {
     data object ConfirmBackupRestore : SettingsEvent
 
     data object ClearScheduleOnly : SettingsEvent
+    data object ResetPreferences : SettingsEvent
     data class DeleteSelectedData(val selection: DataDeletionSelection) : SettingsEvent
     data object DismissUserMessage : SettingsEvent
 }

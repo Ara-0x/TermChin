@@ -123,25 +123,38 @@ class SettingsNotificationsTest {
         }
         composeTestRule.waitForIdle()
 
+        composeTestRule.onNodeWithTag("settings_category_notifications")
+            .performScrollTo()
+            .performClick()
+        composeTestRule.waitForIdle()
+
         composeTestRule.onNodeWithTag("settings_section_notifications")
             .performScrollTo()
             .assertIsDisplayed()
-        composeTestRule.onNodeWithTag("widget_hint_text").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("widget_hint_text")
+            .performScrollTo()
+            .assertIsDisplayed()
 
-        composeTestRule.onNodeWithTag("reminder_lead_30_chip").performClick()
+        composeTestRule.onNodeWithTag("reminder_lead_30_chip")
+            .performScrollTo()
+            .performClick()
         composeTestRule.waitUntil(5_000) {
             preferences.preferences.value.reminderLeadMinutes == 30
         }
         assertEquals(30, viewModel.userPreferences.value.reminderLeadMinutes)
 
-        composeTestRule.onNodeWithTag("notifications_switch").performClick()
+        composeTestRule.onNodeWithTag("notifications_switch")
+            .performScrollTo()
+            .performClick()
         composeTestRule.waitUntil(5_000) {
             preferences.preferences.value.notificationsEnabled
         }
         assertTrue(viewModel.userPreferences.value.notificationsEnabled)
 
         // Turning it back off persists the opt-out.
-        composeTestRule.onNodeWithTag("notifications_switch").performClick()
+        composeTestRule.onNodeWithTag("notifications_switch")
+            .performScrollTo()
+            .performClick()
         composeTestRule.waitUntil(5_000) {
             !preferences.preferences.value.notificationsEnabled
         }

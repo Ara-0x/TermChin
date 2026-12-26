@@ -452,6 +452,41 @@ class HomeDashboardPureTest {
     }
 
     @Test
+    fun `semester timeline respects configured term length in weeks`() {
+        val start = 20_000L
+        val before = semesterTimeline(start - 3, start, semesterWeeks = 20)
+        assertEquals(SemesterTimelineState.BEFORE_START, before.state)
+        assertEquals(140, before.totalDays)
+        assertEquals(140, before.remainingDays)
+        assertEquals(20, before.totalWeeks)
+        assertEquals(start + 140, before.endEpochDay)
+
+        val mid = semesterTimeline(start + 70, start, semesterWeeks = 20)
+        assertEquals(SemesterTimelineState.IN_PROGRESS, mid.state)
+        assertEquals(11, mid.currentWeek)
+        assertEquals(70, mid.elapsedDays)
+        assertEquals(70, mid.remainingDays)
+        assertEquals(0.5f, mid.progress, 0.0001f)
+        assertEquals(20, mid.totalWeeks)
+
+        val done = semesterTimeline(start + 140, start, semesterWeeks = 20)
+        assertEquals(SemesterTimelineState.COMPLETED, done.state)
+        assertEquals(20, done.currentWeek)
+        assertEquals(140, done.elapsedDays)
+        assertEquals(1f, done.progress, 0.0001f)
+
+        // Shorter/longer and out-of-range values stay coherent.
+        val short = semesterTimeline(start + 28, start, semesterWeeks = 4)
+        assertEquals(SemesterTimelineState.COMPLETED, short.state)
+        assertEquals(28, short.elapsedDays)
+        val clampedLow = semesterTimeline(start, start, semesterWeeks = 0)
+        assertEquals(7, clampedLow.totalDays)
+        val clampedHigh = semesterTimeline(start, start, semesterWeeks = 99)
+        assertEquals(210, clampedHigh.totalDays)
+        assertEquals(30, clampedHigh.totalWeeks)
+    }
+
+    @Test
     fun `semester timeline formats Persian spans and dates`() {
         assertEquals("۶ هفته", formatWeeksDaysFa(6, 0))
         assertEquals("۶ هفته و ۲ روز", formatWeeksDaysFa(6, 2))

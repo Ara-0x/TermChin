@@ -66,17 +66,62 @@ look with a soft pink → magenta → violet hero gradient:
 - Typography uses static Vazirmatn weights (Regular → ExtraBold) from
   `Type.kt` for sharper hierarchy.
 - The Home hero includes a **Semester Timeline Progress** panel computed from
-  `AppPreferences.semesterStartEpochDay` and today's Jalali date over a 16-week
-  (112-day) semester: animated ring + bar, week X of 16, elapsed/remaining
-  weeks and days, start/end dates, before-start countdown, completed state and
-  a "not configured" state linking to Settings. The pure calculation lives in
+  `AppPreferences.semesterStartEpochDay`, `AppPreferences.semesterWeeks` and
+  today's Jalali date over the configured semester length (1–30 weeks, default
+  16): animated ring + bar, week X of N, elapsed/remaining weeks and days,
+  start/end dates, before-start countdown, completed state and a "not
+  configured" state linking to Settings. The pure calculation lives in
   `HomeDashboard.kt` (`semesterTimeline(...)`) and is unit-tested.
+
+### Settings control center
+
+`SettingsScreen.kt` is an adaptive personal control center instead of one long
+scroll:
+
+- **Eight categories, one panel at a time**: حساب کاربری، ظاهر و شخصی‌سازی،
+  تنظیمات آموزشی، برنامه و یادآوری‌ها، اعلان‌ها، حریم خصوصی و امنیت، مدیریت
+  داده‌ها، درباره ترم‌چین. A Prism profile summary sits under the page header
+  (initials avatar, name/major/semester, current week/parity, credit target,
+  term length, local badge).
+- **Adaptive navigation** via `BoxWithConstraints`: at `>= 840.dp` a
+  right-side sidebar (search + category list) and a dedicated panel column are
+  composed; below that, category chips scroll horizontally above the panel.
+  Only the selected category panel is composed, so off-screen sections cannot
+  leak semantics or cost work.
+- **Settings search** filters categories by normalized title, subtitle and
+  keywords (Persian/Arabic normalization, ZWNJ/space-insensitive, all query
+  tokens must match). An active query auto-selects the first matching category,
+  shows an empty state with a clear action, and clicking a category clears the
+  query.
+- **Real controls only**: account edits name/major/semester/credit target
+  (10–30); appearance exposes the three theme modes and eight palettes with
+  immediate persistence; academic settings configure term start, first-week
+  parity, term length (1–30 weeks, driving Home progress and the attendance
+  horizon) and the global absence limit (0–20, never mutating records or course
+  overrides); schedule/reminders and notification panels expose only existing
+  features (Thursday visibility, timetable density, optimization preference,
+  lead time 10/15/30, master opt-in, real notification channels and widgets);
+  privacy states the local-only facts honestly; data keeps JSON/CSV/portal
+  import, ZIP backup/restore, JSON/CSV export, schedule share/clear and
+  advanced selective deletion; about reads real `BuildConfig` metadata and
+  project links.
+- **Feedback and safeguards**: immediate controls save through DataStore and
+  show a transient `ذخیره شد` pill only for user-initiated writes (initial
+  load, restore and external changes do not flash it); multi-field dialogs in
+  `SettingsDialogs.kt` save explicitly, disallow outside-click dismissal and
+  validate input before emitting; reset-preferences, clear-schedule, restore
+  and delete actions are gated by confirmation dialogs; the message banner has
+  its own dismiss action.
+- **Schema/backup compatibility**: `semesterWeeks` is stored in DataStore
+  (`semester_weeks`) and serialized in ZIP backups; legacy backups without the
+  field restore to 16 weeks and out-of-range values normalize to 1..30.
 
 ### Hybrid Attendance Management System
 
 Attendance combines **auto-generated course sessions** (derived from the weekly
-timetable inside the 16-week / 112-day semester window starting at
-`UserPreferences.semesterStartEpochDay`) with **manual / retroactive attendance
+timetable inside the `semesterWeeks`-week semester window starting at
+`UserPreferences.semesterStartEpochDay`; default 16 weeks / 112 days, clamped
+to 1–30) with **manual / retroactive attendance
 records**. Sessions themselves are never stored: only deviations are persisted
 (`attendance_session_states` for cancellations/notes, `attendance_records` for
 attendance decisions with a `createdAt` audit time separate from

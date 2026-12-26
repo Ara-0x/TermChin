@@ -217,6 +217,7 @@ class BackupCodecTest {
             timetableDensity = TimetableDensity.SPACIOUS,
             semesterStartEpochDay = 19_950L,
             firstWeekIsOdd = false,
+            semesterWeeks = 24,
             absenceLimit = 5,
             isTermActive = false,
             notificationsEnabled = true,
@@ -383,6 +384,7 @@ class BackupCodecTest {
         val restored = (legacyResult as BackupReadResult.Success).archive.preferences
         assertEquals(AppColorTheme.OCEAN, restored.theme)
         assertEquals(4, restored.absenceLimit)
+        assertEquals(16, restored.semesterWeeks)
         assertFalse(restored.notificationsEnabled)
         assertEquals(15, restored.reminderLeadMinutes)
 
@@ -394,6 +396,14 @@ class BackupCodecTest {
         val normalized = (oddResult as BackupReadResult.Success).archive.preferences
         assertTrue(normalized.notificationsEnabled)
         assertEquals(15, normalized.reminderLeadMinutes)
+
+        // Out-of-range semester length in a tampered backup is clamped like the setter.
+        val clamped = zipBytes(
+            preferences = """{"semesterWeeks":99}"""
+        )
+        val clampedResult = BackupCodec.read(ByteArrayInputStream(clamped))
+        assertTrue(clampedResult is BackupReadResult.Success)
+        assertEquals(30, (clampedResult as BackupReadResult.Success).archive.preferences.semesterWeeks)
     }
 
     @Test

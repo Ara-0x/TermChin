@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import ir.courseplanner.app.data.model.ClassSession
 import ir.courseplanner.app.data.model.WeekType
+import ir.courseplanner.app.data.preferences.normalizeSemesterWeeks
 import ir.courseplanner.app.engine.ScheduleEngine
 import ir.courseplanner.app.engine.ScheduleEngine.UpcomingSession
 import ir.courseplanner.app.ui.theme.AuroraCard
@@ -857,7 +858,8 @@ private fun PlainTimelineRow(
 }
 
 /**
- * Semester timeline — wall-clock progress through the 16-week (112-day) term.
+ * Semester timeline — wall-clock progress through the configured term length
+ * (default 16 weeks / 112 days; configurable in Settings).
  *
  * This is deliberately NOT academic achievement: [elapsedDays] counts real days
  * since [semesterStartEpochDay], [progress] is clamped to 0..1 and every
@@ -895,23 +897,32 @@ data class SemesterTimeline(
     val elapsedExtraDays: Int get() = elapsedDays % 7
     val remainingWeeks: Int get() = remainingDays / 7
     val remainingExtraDays: Int get() = remainingDays % 7
+    val totalWeeks: Int get() = (totalDays / 7).coerceAtLeast(1)
 }
 
 /**
- * Pure timeline derivation from the real semester start (epoch day) and today.
- * Null start -> configuration state. Times before start yield a countdown, and
- * anything at or after start + 112 days is a completed 100% semester.
+ * Pure timeline derivation from the real semester start (epoch day), today and
+ * the configured term length in weeks. Null start -> configuration state.
+ * Times before start yield a countdown, and anything at or after
+ * start + weeks * 7 days is a completed 100% semester.
  */
-fun semesterTimeline(nowEpochDay: Long, semesterStartEpochDay: Long?): SemesterTimeline {
+fun semesterTimeline(
+    nowEpochDay: Long,
+    semesterStartEpochDay: Long?,
+    semesterWeeks: Int = SEMESTER_TOTAL_WEEKS
+): SemesterTimeline {
     if (semesterStartEpochDay == null) {
         return SemesterTimeline(state = SemesterTimelineState.NOT_CONFIGURED)
     }
-    val endEpochDay = semesterStartEpochDay + SEMESTER_TOTAL_DAYS
+    val weeks = normalizeSemesterWeeks(semesterWeeks)
+    val totalDays = weeks * 7
+    val endEpochDay = semesterStartEpochDay + totalDays
     return when {
         nowEpochDay < semesterStartEpochDay -> SemesterTimeline(
             state = SemesterTimelineState.BEFORE_START,
+            totalDays = totalDays,
             elapsedDays = 0,
-            remainingDays = SEMESTER_TOTAL_DAYS,
+            remainingDays = totalDays,
             countdownDays = (semesterStartEpochDay - nowEpochDay)
                 .coerceAtMost(Int.MAX_VALUE.toLong())
                 .toInt(),
@@ -921,23 +932,25 @@ fun semesterTimeline(nowEpochDay: Long, semesterStartEpochDay: Long?): SemesterT
         )
         nowEpochDay >= endEpochDay -> SemesterTimeline(
             state = SemesterTimelineState.COMPLETED,
-            elapsedDays = SEMESTER_TOTAL_DAYS,
+            totalDays = totalDays,
+            elapsedDays = totalDays,
             remainingDays = 0,
             countdownDays = 0,
-            currentWeek = SEMESTER_TOTAL_WEEKS,
+            currentWeek = weeks,
             startEpochDay = semesterStartEpochDay,
             endEpochDay = endEpochDay
         )
         else -> {
             val elapsed = (nowEpochDay - semesterStartEpochDay)
-                .coerceIn(0L, SEMESTER_TOTAL_DAYS.toLong())
+                .coerceIn(0L, totalDays.toLong())
                 .toInt()
             SemesterTimeline(
                 state = SemesterTimelineState.IN_PROGRESS,
+                totalDays = totalDays,
                 elapsedDays = elapsed,
-                remainingDays = SEMESTER_TOTAL_DAYS - elapsed,
+                remainingDays = totalDays - elapsed,
                 countdownDays = 0,
-                currentWeek = (elapsed / 7 + 1).coerceIn(1, SEMESTER_TOTAL_WEEKS),
+                currentWeek = (elapsed / 7 + 1).coerceIn(1, weeks),
                 startEpochDay = semesterStartEpochDay,
                 endEpochDay = endEpochDay
             )
@@ -980,12 +993,13 @@ internal fun OverviewCard(
     onOptimize: () -> Unit,
     modifier: Modifier = Modifier,
     semesterStartEpochDay: Long? = null,
+    semesterWeeks: Int = SEMESTER_TOTAL_WEEKS,
     nowEpochDay: Long = JalaliDate.todayEpochDay(),
     onConfigureSemester: () -> Unit = {}
 ) {
     val scheme = MaterialTheme.colorScheme
     val ink = AuroraOnPrism
-    val timeline = semesterTimeline(nowEpochDay, semesterStartEpochDay)
+    val timeline = semesterTimeline(nowEpochDay, semesterStartEpochDay, semesterWeeks)
     // Fills from zero on first paint, then re-animates whenever the timeline
     // state changes — the ring and bar read as live measures, not decoration.
     val animatedProgress = remember { Animatable(0f) }
@@ -1194,7 +1208,7 @@ private fun SemesterTimelinePanel(
                     )
                     TimelineMetric(
                         label = "طول ترم",
-                        value = "۱۶ هفته",
+                        value = "${JalaliDate.toFaDigits(timeline.totalWeeks)} هفته",
                         tag = "semester_timeline_elapsed",
                         modifier = Modifier.weight(1f)
                     )
@@ -1202,7 +1216,7 @@ private fun SemesterTimelinePanel(
             }
             SemesterTimelineState.IN_PROGRESS -> {
                 TimelineHeaderRow(
-                    title = "هفته ${JalaliDate.toFaDigits(timeline.currentWeek)} از ${JalaliDate.toFaDigits(SEMESTER_TOTAL_WEEKS)}",
+                    title = "هفته ${JalaliDate.toFaDigits(timeline.currentWeek)} از ${JalaliDate.toFaDigits(timeline.totalWeeks)}",
                     subtitle = "پیشرفت زمانی ترم",
                     badge = "${JalaliDate.toFaDigits(timeline.progressPercent)}٪ سپری شده",
                     badgeTag = "semester_timeline_week"
@@ -1233,7 +1247,7 @@ private fun SemesterTimelinePanel(
             SemesterTimelineState.COMPLETED -> {
                 TimelineHeaderRow(
                     title = "ترم کامل شد",
-                    subtitle = "همهٔ ۱۶ هفته سپری شده است",
+                    subtitle = "همهٔ ${JalaliDate.toFaDigits(timeline.totalWeeks)} هفته سپری شده است",
                     badge = "۱۰۰٪ تکمیل",
                     badgeTag = "semester_timeline_week"
                 )
@@ -1248,7 +1262,7 @@ private fun SemesterTimelinePanel(
                 ) {
                     TimelineMetric(
                         label = "گذشته",
-                        value = "۱۶ هفته",
+                        value = "${JalaliDate.toFaDigits(timeline.totalWeeks)} هفته",
                         tag = "semester_timeline_elapsed",
                         modifier = Modifier.weight(1f)
                     )

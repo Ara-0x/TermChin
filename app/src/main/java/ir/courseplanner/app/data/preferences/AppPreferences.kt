@@ -117,6 +117,11 @@ data class UserPreferences(
     /** University convention: is week 1 (first 7 days) an odd week? Default true. */
     val firstWeekIsOdd: Boolean = true,
     /**
+     * Length of the academic term in weeks. Drives both the Home semester
+     * timeline and the attendance session horizon, so it is never hardcoded.
+     */
+    val semesterWeeks: Int = DEFAULT_SEMESTER_WEEKS,
+    /**
      * How many absences are tolerated before the app warns. A single global
      * value (not per course) keeps the rule simple and editable in Settings.
      */
@@ -139,6 +144,16 @@ val REMINDER_LEAD_OPTIONS_MINUTES: List<Int> = listOf(10, 15, 30)
 /** Any stored/imported value outside the allowed options falls back to 15 minutes. */
 fun normalizeReminderLeadMinutes(minutes: Int): Int {
     return if (minutes in REMINDER_LEAD_OPTIONS_MINUTES) minutes else 15
+}
+
+/** Default academic term length (weeks) for fresh installs and older backups. */
+const val DEFAULT_SEMESTER_WEEKS = 16
+const val MIN_SEMESTER_WEEKS = 1
+const val MAX_SEMESTER_WEEKS = 30
+
+/** Keeps a stored/imported term length inside the meaningful 1..30 week range. */
+fun normalizeSemesterWeeks(weeks: Int): Int {
+    return weeks.coerceIn(MIN_SEMESTER_WEEKS, MAX_SEMESTER_WEEKS)
 }
 
 private const val DATASTORE_NAME = "planner_user_prefs"
@@ -228,6 +243,11 @@ class PreferencesManager @Inject constructor(
         update { it[KEY_FIRST_WEEK_IS_ODD] = firstWeekIsOdd }
     }
 
+    /** Configurable term length in weeks, clamped to [MIN_SEMESTER_WEEKS]..[MAX_SEMESTER_WEEKS]. */
+    fun setSemesterWeeks(weeks: Int) {
+        update { it[KEY_SEMESTER_WEEKS] = normalizeSemesterWeeks(weeks) }
+    }
+
     /** Global absence limit; [Int] range is clamped so the warning stays meaningful. */
     fun setAbsenceLimit(limit: Int) {
         update { it[KEY_ABSENCE_LIMIT] = limit.coerceIn(0, 20) }
@@ -304,6 +324,7 @@ class PreferencesManager @Inject constructor(
             if (start == null) prefs.remove(KEY_SEMESTER_START_EPOCH_DAY)
             else prefs[KEY_SEMESTER_START_EPOCH_DAY] = start
             prefs[KEY_FIRST_WEEK_IS_ODD] = preferences.firstWeekIsOdd
+            prefs[KEY_SEMESTER_WEEKS] = normalizeSemesterWeeks(preferences.semesterWeeks)
             prefs[KEY_ABSENCE_LIMIT] = preferences.absenceLimit.coerceIn(0, 20)
             prefs[KEY_TERM_ACTIVE] = preferences.isTermActive
             prefs[KEY_NOTIFICATIONS_ENABLED] = preferences.notificationsEnabled
@@ -329,6 +350,7 @@ class PreferencesManager @Inject constructor(
             prefs.remove(KEY_DENSITY)
             prefs.remove(KEY_SEMESTER_START_EPOCH_DAY)
             prefs.remove(KEY_FIRST_WEEK_IS_ODD)
+            prefs.remove(KEY_SEMESTER_WEEKS)
             prefs.remove(KEY_ABSENCE_LIMIT)
             prefs.remove(KEY_TERM_ACTIVE)
             prefs.remove(KEY_NOTIFICATIONS_ENABLED)
@@ -379,6 +401,9 @@ class PreferencesManager @Inject constructor(
             timetableDensity = TimetableDensity.fromId(this[KEY_DENSITY]),
             semesterStartEpochDay = this[KEY_SEMESTER_START_EPOCH_DAY],
             firstWeekIsOdd = this[KEY_FIRST_WEEK_IS_ODD] ?: true,
+            semesterWeeks = normalizeSemesterWeeks(
+                this[KEY_SEMESTER_WEEKS] ?: DEFAULT_SEMESTER_WEEKS
+            ),
             absenceLimit = this[KEY_ABSENCE_LIMIT] ?: 3,
             isTermActive = this[KEY_TERM_ACTIVE] ?: true,
             notificationsEnabled = this[KEY_NOTIFICATIONS_ENABLED] ?: false,
@@ -400,6 +425,7 @@ class PreferencesManager @Inject constructor(
         private val KEY_DENSITY = stringPreferencesKey("timetable_density")
         private val KEY_SEMESTER_START_EPOCH_DAY = longPreferencesKey("semester_start_epoch_day")
         private val KEY_FIRST_WEEK_IS_ODD = booleanPreferencesKey("first_week_is_odd")
+        private val KEY_SEMESTER_WEEKS = intPreferencesKey("semester_weeks")
         private val KEY_ABSENCE_LIMIT = intPreferencesKey("absence_limit")
         private val KEY_TERM_ACTIVE = booleanPreferencesKey("term_active")
         private val KEY_NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")

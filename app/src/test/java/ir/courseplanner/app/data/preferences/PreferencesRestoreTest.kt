@@ -78,6 +78,7 @@ class PreferencesRestoreTest {
         assertEquals(TimetableDensity.COMPACT, restored.timetableDensity)
         assertNull(restored.semesterStartEpochDay)
         assertFalse(restored.firstWeekIsOdd)
+        assertEquals(DEFAULT_SEMESTER_WEEKS, restored.semesterWeeks)
         assertEquals(0, restored.absenceLimit)
         assertFalse(restored.isTermActive)
         assertTrue(restored.notificationsEnabled)
@@ -101,6 +102,7 @@ class PreferencesRestoreTest {
                 timetableDensity = TimetableDensity.SPACIOUS,
                 semesterStartEpochDay = 20_500L,
                 firstWeekIsOdd = false,
+                semesterWeeks = 24,
                 absenceLimit = 7,
                 isTermActive = true,
                 notificationsEnabled = false,
@@ -124,9 +126,62 @@ class PreferencesRestoreTest {
         assertEquals(TimetableDensity.SPACIOUS, restored.timetableDensity)
         assertEquals(20_500L, restored.semesterStartEpochDay)
         assertFalse(restored.firstWeekIsOdd)
+        assertEquals(24, restored.semesterWeeks)
         assertEquals(7, restored.absenceLimit)
         assertTrue(restored.isTermActive)
         assertFalse(restored.notificationsEnabled)
         assertEquals(10, restored.reminderLeadMinutes)
+    }
+
+    @Test
+    fun `semester weeks setter persists and clamps to 1 through 30`() = runBlocking {
+        assertEquals(DEFAULT_SEMESTER_WEEKS, preferencesManager.preferences.value.semesterWeeks)
+
+        preferencesManager.setSemesterWeeks(22)
+        withTimeout(10_000) {
+            preferencesManager.preferences.first { it.semesterWeeks == 22 }
+        }
+        assertEquals(22, preferencesManager.preferences.value.semesterWeeks)
+
+        preferencesManager.setSemesterWeeks(0)
+        withTimeout(10_000) {
+            preferencesManager.preferences.first { it.semesterWeeks == MIN_SEMESTER_WEEKS }
+        }
+
+        preferencesManager.setSemesterWeeks(99)
+        withTimeout(10_000) {
+            preferencesManager.preferences.first { it.semesterWeeks == MAX_SEMESTER_WEEKS }
+        }
+        assertEquals(30, preferencesManager.preferences.value.semesterWeeks)
+        assertEquals(1, normalizeSemesterWeeks(-4))
+        assertEquals(15, normalizeSemesterWeeks(15))
+    }
+
+    @Test
+    fun `resetToDefaults restores semester weeks and all preferences while keeping update marker`() = runBlocking {
+        preferencesManager.setStudentProfile("زهرا", "کامپیوتر", "نیم‌سال دوم")
+        preferencesManager.setCreditTarget(24)
+        preferencesManager.setSemesterWeeks(20)
+        preferencesManager.setAbsenceLimit(6)
+        preferencesManager.setNotificationsEnabled(true)
+        preferencesManager.setReminderLeadMinutes(30)
+        preferencesManager.setLastPromptedUpdateVersionSync("2.23.0")
+        withTimeout(10_000) {
+            preferencesManager.preferences.first {
+                it.semesterWeeks == 20 && it.absenceLimit == 6 && it.notificationsEnabled
+            }
+        }
+
+        preferencesManager.resetToDefaults()
+
+        withTimeout(10_000) {
+            preferencesManager.preferences.first {
+                it.semesterWeeks == DEFAULT_SEMESTER_WEEKS && it.studentName.isEmpty()
+            }
+        }
+        val reset = preferencesManager.preferences.value
+        assertEquals(UserPreferences(), reset)
+        val marker = withTimeout(10_000) { preferencesManager.lastPromptedUpdateVersion.first() }
+        assertEquals("2.23.0", marker)
     }
 }

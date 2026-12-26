@@ -9,7 +9,9 @@ import ir.courseplanner.app.data.model.AttendanceStats
 import ir.courseplanner.app.data.model.AttendanceStatus
 import ir.courseplanner.app.data.model.ClassSession
 import ir.courseplanner.app.data.model.SectionWithDetails
+import ir.courseplanner.app.data.preferences.DEFAULT_SEMESTER_WEEKS
 import ir.courseplanner.app.data.preferences.UserPreferences
+import ir.courseplanner.app.data.preferences.normalizeSemesterWeeks
 import ir.courseplanner.app.util.JalaliDate
 
 /** Progress state of one course against its effective absence limit. */
@@ -170,19 +172,27 @@ data class AttendanceReminder(
  */
 object AttendanceEngine {
 
-    /** 16 academic weeks (112 days) — same horizon as the Home semester timeline. */
-    const val SEMESTER_TOTAL_DAYS = 112
+    /** Default 16-week (112-day) term — kept as the default horizon constant. */
+    const val SEMESTER_TOTAL_DAYS = DEFAULT_SEMESTER_WEEKS * 7
 
     const val DEFAULT_LATE_COUNTS_AS_PRESENT = true
     const val DEFAULT_EXCUSED_COUNTS_AS_ABSENCE = false
 
     fun absenceLimitOrNull(raw: Int?): Int? = raw?.takeIf { it > 0 }
 
-    fun semesterWindow(semesterStartEpochDay: Long?): AttendanceWindow? {
+    /**
+     * Attendance horizon derived from the configured semester start and term
+     * length in weeks. Missing start -> null; out-of-range weeks normalize.
+     */
+    fun semesterWindow(
+        semesterStartEpochDay: Long?,
+        semesterWeeks: Int = DEFAULT_SEMESTER_WEEKS
+    ): AttendanceWindow? {
         if (semesterStartEpochDay == null) return null
+        val weeks = normalizeSemesterWeeks(semesterWeeks)
         return AttendanceWindow(
             startEpochDay = semesterStartEpochDay,
-            endEpochDayExclusive = semesterStartEpochDay + SEMESTER_TOTAL_DAYS
+            endEpochDayExclusive = semesterStartEpochDay + weeks * 7L
         )
     }
 
@@ -235,7 +245,7 @@ object AttendanceEngine {
         val recordByKey = records.associateBy { key(it.sectionId, it.dateEpochDay, it.startTime) }
         val overrideByKey = overrides.associateBy { key(it.sectionId, it.dateEpochDay, it.startTime) }
         val generated = LinkedHashMap<String, AttendanceSession>()
-        val window = semesterWindow(preferences.semesterStartEpochDay)
+        val window = semesterWindow(preferences.semesterStartEpochDay, preferences.semesterWeeks)
 
         fun heldOn(date: Long, startTime: String): Boolean {
             if (date < todayEpochDay) return true
@@ -425,7 +435,7 @@ object AttendanceEngine {
         todayEpochDay: Long,
         nowMinutes: Int
     ): AttendanceOverview {
-        val window = semesterWindow(preferences.semesterStartEpochDay)
+        val window = semesterWindow(preferences.semesterStartEpochDay, preferences.semesterWeeks)
         val sessions = generateSessions(
             sections = sections,
             records = records,

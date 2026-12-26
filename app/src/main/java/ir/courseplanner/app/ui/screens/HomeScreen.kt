@@ -268,6 +268,7 @@ internal fun HomeContent(
                 courseCount = metrics.totalCourses,
                 onOptimize = { onEvent(HomeEvent.Navigate(AppDestination.SCHEDULE)) },
                 semesterStartEpochDay = preferences.semesterStartEpochDay,
+                semesterWeeks = preferences.semesterWeeks,
                 nowEpochDay = now.epochDay,
                 onConfigureSemester = { onEvent(HomeEvent.Navigate(AppDestination.SETTINGS)) },
                 modifier = Modifier.dashboardEntrance(1)

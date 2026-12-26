@@ -921,6 +921,10 @@ class CoursePlannerViewModel @Inject constructor(
         preferencesManager.setFirstWeekIsOdd(firstWeekIsOdd)
     }
 
+    fun setSemesterWeeks(weeks: Int) {
+        preferencesManager.setSemesterWeeks(weeks)
+    }
+
     fun setAbsenceLimit(limit: Int) {
         preferencesManager.setAbsenceLimit(limit)
     }
@@ -2268,6 +2272,26 @@ class CoursePlannerViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Explicit confirmation-gated reset of user preferences to defaults. Only
+     * DataStore preferences and the in-memory planner preference are affected;
+     * courses, schedule, documents and attendance records stay untouched.
+     */
+    fun resetPreferencesToDefaults() {
+        viewModelScope.launch {
+            try {
+                preferencesManager.resetToDefaults()
+                if (_optimizationPreference.value != OptimizationPreference.BALANCED) {
+                    _optimizationPreference.value = OptimizationPreference.BALANCED
+                    rerunScheduleGeneratorIfGenerated()
+                }
+                showInfo("تنظیمات به حالت پیش‌فرض بازگردانده شد.")
+            } catch (e: Exception) {
+                showError("بازگرداندن تنظیمات به حالت پیش‌فرض ناموفق بود.")
+            }
+        }
+    }
+
     fun onDocSearchQueryChange(query: String) {
         _docSearchQuery.value = query
     }
@@ -3301,6 +3325,7 @@ class CoursePlannerViewModel @Inject constructor(
             is SettingsEvent.SetTimetableDensity -> setTimetableDensity(event.density)
             is SettingsEvent.SetSemesterStartEpochDay -> setSemesterStartEpochDay(event.epochDay)
             is SettingsEvent.SetFirstWeekIsOdd -> setFirstWeekIsOdd(event.firstWeekIsOdd)
+            is SettingsEvent.SetSemesterWeeks -> setSemesterWeeks(event.weeks)
             is SettingsEvent.SetOptimizationPreference ->
                 setOptimizationPreference(event.preference)
             is SettingsEvent.SetAbsenceLimit -> setAbsenceLimit(event.limit)
@@ -3321,6 +3346,7 @@ class CoursePlannerViewModel @Inject constructor(
             SettingsEvent.CancelBackupRestore -> cancelBackupRestore()
             SettingsEvent.ConfirmBackupRestore -> confirmBackupRestore()
             SettingsEvent.ClearScheduleOnly -> clearScheduleOnly()
+            SettingsEvent.ResetPreferences -> resetPreferencesToDefaults()
             is SettingsEvent.DeleteSelectedData -> deleteSelectedData(event.selection)
             SettingsEvent.DismissUserMessage -> dismissUserMessage()
         }

@@ -25,6 +25,7 @@ import ir.courseplanner.app.data.preferences.ThemeMode
 import ir.courseplanner.app.data.preferences.TimetableDensity
 import ir.courseplanner.app.data.preferences.UserPreferences
 import ir.courseplanner.app.data.preferences.normalizeReminderLeadMinutes
+import ir.courseplanner.app.data.preferences.normalizeSemesterWeeks
 import ir.courseplanner.app.engine.PlannerConstraints
 import org.json.JSONArray
 import org.json.JSONObject
@@ -807,6 +808,7 @@ object BackupCodec {
             root.put("semesterStartEpochDay", preferences.semesterStartEpochDay)
         }
         root.put("firstWeekIsOdd", preferences.firstWeekIsOdd)
+        root.put("semesterWeeks", preferences.semesterWeeks)
         root.put("absenceLimit", preferences.absenceLimit)
         root.put("isTermActive", preferences.isTermActive)
         root.put("notificationsEnabled", preferences.notificationsEnabled)
@@ -827,6 +829,11 @@ object BackupCodec {
             timetableDensity = TimetableDensity.fromId(root.optNullableString("timetableDensity")),
             semesterStartEpochDay = root.optNullableLong("semesterStartEpochDay"),
             firstWeekIsOdd = root.optBoolean("firstWeekIsOdd", defaults.firstWeekIsOdd),
+            // Backups written before configurable semester length default to 16
+            // weeks; any out-of-range stored value normalizes like the setter.
+            semesterWeeks = normalizeSemesterWeeks(
+                root.optInt("semesterWeeks", defaults.semesterWeeks)
+            ),
             absenceLimit = root.optInt("absenceLimit", defaults.absenceLimit),
             isTermActive = root.optBoolean("isTermActive", defaults.isTermActive),
             // Older backups predate reminders: missing keys fall back to the

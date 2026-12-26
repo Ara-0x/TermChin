@@ -132,6 +132,32 @@ class AttendanceEngineTest {
     }
 
     @Test
+    fun `configured semester weeks drive the session horizon`() {
+        val custom = overview(
+            preferences = prefs().copy(semesterWeeks = 20)
+        )
+        assertEquals(20, custom.sessions.size)
+        assertEquals(startDay + 140, custom.window!!.endEpochDayExclusive)
+        // The same 6 held sessions fall in the past, whichever term length.
+        assertEquals(6, custom.overallStats.held)
+        assertEquals(6, custom.overallStats.unrecorded)
+
+        val shorter = overview(
+            preferences = prefs().copy(semesterWeeks = 5)
+        )
+        // Five weeks only: weeks 1..5 (today is week 6, outside the horizon).
+        assertEquals(5, shorter.sessions.size)
+        assertEquals(startDay + 35, shorter.window!!.endEpochDayExclusive)
+
+        // Out-of-range values normalize to 1..30 weeks instead of exploding.
+        val clamped = AttendanceEngine.semesterWindow(startDay, 99)
+        assertEquals(startDay + 30 * 7L, clamped!!.endEpochDayExclusive)
+        val minimum = AttendanceEngine.semesterWindow(startDay, 0)
+        assertEquals(startDay + 7L, minimum!!.endEpochDayExclusive)
+        assertNull(AttendanceEngine.semesterWindow(null, 20))
+    }
+
+    @Test
     fun `biweekly sessions only generate in matching parity weeks`() {
         val oddOnly = section(weekType = WeekType.ODD_WEEKS)
         val result = overview(sections = listOf(oddOnly))

@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import ir.courseplanner.app.ui.theme.MyApplicationTheme
 import ir.courseplanner.app.util.JalaliYmd
 import org.junit.Assert.assertEquals
@@ -205,5 +206,115 @@ class SettingsDialogsTest {
             .assertCountEquals(0)
         composeTestRule.onAllNodesWithText("هفته زوج", substring = true)
             .assertCountEquals(0)
+    }
+
+    @Test
+    fun profileDialogValidatesCreditTargetRangeBeforeSaving() {
+        var saved: List<Any>? = null
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                EditProfileDialog(
+                    initialName = "زهرا",
+                    initialMajor = "کامپیوتر",
+                    initialSemester = "نیم‌سال اول",
+                    initialCreditTarget = 20,
+                    onDismiss = {},
+                    onSave = { name, major, semester, target ->
+                        saved = listOf(name, major, semester, target)
+                    }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("profile_credit_target_input")
+            .performTextReplacement("5")
+        composeTestRule.onNodeWithTag("profile_save_button").performClick()
+        assertNull(saved)
+        composeTestRule.onNodeWithText("سقف واحد باید عددی بین ۱۰ تا ۳۰ باشد.")
+            .assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("profile_credit_target_input")
+            .performTextReplacement("۳۱")
+        composeTestRule.onNodeWithTag("profile_save_button").performClick()
+        assertNull(saved)
+
+        composeTestRule.onNodeWithTag("profile_credit_target_input")
+            .performTextReplacement("۲۴")
+        composeTestRule.onNodeWithTag("profile_save_button").performClick()
+        assertEquals(listOf("زهرا", "کامپیوتر", "نیم‌سال اول", 24), saved)
+    }
+
+    @Test
+    fun semesterWeeksDialogRejectsOutOfRangeAndSavesValidInput() {
+        var saved: Int? = null
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                EditSemesterWeeksDialog(
+                    initialWeeks = 16,
+                    semesterStartEpochDay = 20_000L,
+                    onDismiss = {},
+                    onSave = { saved = it }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("semester_weeks_input")
+            .performTextReplacement("31")
+        composeTestRule.onNodeWithTag("semester_weeks_save_button").performClick()
+        assertNull(saved)
+        composeTestRule.onNodeWithText("طول ترم باید عددی بین ۱ تا ۳۰ هفته باشد.")
+            .assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("semester_weeks_input")
+            .performTextReplacement("0")
+        composeTestRule.onNodeWithTag("semester_weeks_save_button").performClick()
+        assertNull(saved)
+
+        composeTestRule.onNodeWithTag("semester_weeks_input")
+            .performTextReplacement("۲۰")
+        composeTestRule.onNodeWithTag("semester_weeks_save_button").performClick()
+        assertEquals(20, saved)
+    }
+
+    @Test
+    fun resetPreferencesConfirmDialogOnlyActsOnConfirmButton() {
+        var resets = 0
+        var dismissals = 0
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                ResetPreferencesConfirmDialog(
+                    onDismiss = { dismissals++ },
+                    onConfirm = { resets++ }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("reset_preferences_cancel_button").performClick()
+        assertEquals(0, resets)
+        assertEquals(1, dismissals)
+
+        composeTestRule.onNodeWithTag("reset_preferences_confirm_button").performClick()
+        assertEquals(1, resets)
+    }
+
+    @Test
+    fun clearScheduleConfirmDialogOnlyActsOnConfirmButton() {
+        var clears = 0
+        var dismissals = 0
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                ClearScheduleConfirmDialog(
+                    onDismiss = { dismissals++ },
+                    onConfirm = { clears++ }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("clear_schedule_cancel_button").performClick()
+        assertEquals(0, clears)
+        assertEquals(1, dismissals)
+
+        composeTestRule.onNodeWithTag("clear_schedule_confirm_button").performClick()
+        assertEquals(1, clears)
     }
 }

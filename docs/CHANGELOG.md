@@ -4,13 +4,67 @@ Notable changes to TermChin (Course Planner), newest first.
 Versions are written as `versionName (versionCode)` exactly as they appear in
 `app/build.gradle.kts` — the single source of truth also checked by CI.
 
+## [Unreleased] — Settings control center redesign & configurable term length
+
+Settings becomes a responsive personal control center without inventing any
+account backend or decorative toggles. All existing data, imports/exports,
+backups and attendance records stay compatible.
+
+- **Eight-category control center** (`SettingsScreen.kt`): حساب کاربری، ظاهر و
+  شخصی‌سازی، تنظیمات آموزشی، برنامه و یادآوری‌ها، اعلان‌ها، حریم خصوصی و
+  امنیت، مدیریت داده‌ها، درباره ترم‌چین. A Prism profile summary (initials
+  avatar, name/major/semester, week/parity, credit target, term length, local
+  badge) sits under the header. Desktop (`>= 840.dp`) gets a right-side
+  sidebar with search + category list beside a dedicated panel column; mobile
+  uses horizontally scrollable category chips. Only the selected panel is
+  composed.
+- **Settings search**: normalized Persian/Arabic token matching over category
+  titles, subtitles and keywords, auto-selecting the first matching category,
+  with an empty state and one-tap clear. Selecting a category clears the query.
+- **Real controls, honest copy**: account edits only name, major, semester and
+  credit target (10–30, validated); appearance keeps the three theme modes and
+  eight palettes with immediate persistence; schedule/reminders and
+  notifications expose existing Thursday, density, optimization preference,
+  lead-time (10/15/30), master opt-in, real channels and widget hints;
+  privacy/security states the local-only facts (no account/password/sessions,
+  offline data, Android backup disabled, anonymous GitHub update check only);
+  about shows real version/build/developer/MIT links.
+- **Configurable semester duration**: new `semesterWeeks` preference (default
+  16, range 1–30) stored under `semester_weeks`, editable in Settings, and
+  wired into the Home semester timeline and `AttendanceEngine` session
+  horizon instead of a hardcoded 16 weeks. Included in ZIP backup/restore
+  (legacy archives default to 16; out-of-range values clamp to 1–30) and
+  reset to defaults; `HomeDashboard.semesterTimeline` and
+  `AttendanceEngine.semesterWindow` are unit-tested across lengths and clamps.
+- **Attendance preferences stay non-destructive**: the global absence limit
+  (0–20) is a pure preference write; recorded sessions, per-session
+  cancellations and per-course policy overrides are untouched and unrecorded
+  sessions are never auto-marked absent.
+- **Feedback, safety and dialogs** (`SettingsDialogs.kt`): immediate controls
+  save via DataStore and show a transient «ذخیره شد» pill only for
+  user-initiated writes; multi-field profile, semester-start and term-length
+  dialogs validate before explicit save and ignore outside clicks. Destructive
+  actions (reset preferences, clear schedule, backup restore, advanced
+  selective delete) require confirmation; the message banner is dismissible.
+- **Tests & visual baselines**: new `SettingsScreenTest` (mobile/desktop
+  category exclusivity, immediate intents, validation, confirmations, search,
+  about, configured weeks) and `SettingsPreferencesViewModelTest` (preference
+  persistence without attendance mutation, reset to defaults + BALANCED
+  optimization); extended `SettingsDialogsTest`, `SettingsNotificationsTest`,
+  `PreferencesRestoreTest`, `BackupCodecTest`, `AttendanceEngineTest` and
+  `HomeDashboardTest`; re-recorded mobile light/dark and desktop Settings
+  screenshots.
+
+Baseline: **71 suites / 542 tests, 0 failures**.
+
 ## [Unreleased] — Hybrid attendance management system
 
 Attendance becomes a hybrid system: sessions are derived from the weekly
-timetable for the configured 16-week semester, while attendance decisions are
-recorded manually (including retroactively) and kept separate from sessions.
-Unrecorded past sessions are never treated as absences, and future/cancelled
-sessions never enter statistics or percentages.
+timetable for the configured semester length (default 16 weeks, configurable
+1–30), while attendance decisions are recorded manually (including
+retroactively) and kept separate from sessions. Unrecorded past sessions are
+never treated as absences, and future/cancelled sessions never enter statistics
+or percentages.
 
 - **Pure attendance engine** (`engine/AttendanceEngine.kt`): generation,
   deduplicated occurrence ids, per-course/overall stats, percentage (recorded
