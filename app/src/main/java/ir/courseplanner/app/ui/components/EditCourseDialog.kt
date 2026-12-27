@@ -35,11 +35,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import ir.courseplanner.app.data.model.Course
+import ir.courseplanner.app.data.model.normalizeCode
+import ir.courseplanner.app.ui.presentation.courses.CourseFormFeedback
+import ir.courseplanner.app.ui.presentation.courses.CourseFormKind
 import ir.courseplanner.app.ui.theme.TermChinDesign
 
 /**
@@ -51,7 +55,11 @@ import ir.courseplanner.app.ui.theme.TermChinDesign
 fun EditCourseDialog(
     course: Course,
     onDismiss: () -> Unit,
-    onConfirm: (name: String, code: String, department: String, credits: Int) -> Unit
+    onConfirm: (name: String, code: String, department: String, credits: Int) -> Unit,
+    feedback: CourseFormFeedback? = null,
+    onClearFeedback: () -> Unit = {},
+    /** Normalized codes of every other course, for inline duplicate detection. */
+    existingCourseCodes: Set<String> = emptySet(),
 ) {
     var name by remember(course.id) { mutableStateOf(course.name) }
     var code by remember(course.id) { mutableStateOf(course.code) }
@@ -59,6 +67,14 @@ fun EditCourseDialog(
     var credits by remember(course.id) { mutableIntStateOf(course.credits.coerceIn(1, 20)) }
 
     var errorMessage by remember(course.id) { mutableStateOf<String?>(null) }
+    val externalError = feedback
+        ?.takeIf { it.form == CourseFormKind.EDIT_COURSE && !it.success }
+        ?.message
+    val visibleError = errorMessage ?: externalError
+    val clearErrors: () -> Unit = {
+        errorMessage = null
+        if (feedback != null) onClearFeedback()
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -99,13 +115,21 @@ fun EditCourseDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                errorMessage?.let { error ->
+                Text(
+                    text = "فیلدهای ستاره‌دار الزامی‌اند. گروه‌ها، ثبت‌نام‌ها و جزوات این درس بدون تغییر باقی می‌مانند.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                visibleError?.let { error ->
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(TermChinDesign.ChipShape)
                             .background(MaterialTheme.colorScheme.errorContainer)
                             .padding(8.dp)
+                            .testTag("edit_course_error")
+                            .semantics(mergeDescendants = true) {}
                     ) {
                         Text(
                             text = error,
@@ -122,7 +146,7 @@ fun EditCourseDialog(
                 ) {
                     OutlinedTextField(
                         value = name,
-                        onValueChange = { name = it; errorMessage = null },
+                        onValueChange = { name = it; clearErrors() },
                         label = { Text("نام درس *", fontSize = 11.5.sp) },
                         modifier = Modifier
                             .weight(1.5f)
@@ -133,8 +157,8 @@ fun EditCourseDialog(
 
                     OutlinedTextField(
                         value = code,
-                        onValueChange = { code = it; errorMessage = null },
-                        label = { Text("کد درس", fontSize = 11.5.sp) },
+                        onValueChange = { code = it; clearErrors() },
+                        label = { Text("کد درس *", fontSize = 11.5.sp) },
                         modifier = Modifier
                             .weight(1f)
                             .testTag("input_edit_course_code"),
@@ -151,8 +175,8 @@ fun EditCourseDialog(
                 ) {
                     OutlinedTextField(
                         value = department,
-                        onValueChange = { department = it },
-                        label = { Text("دانشکده", fontSize = 11.5.sp) },
+                        onValueChange = { department = it; clearErrors() },
+                        label = { Text("دانشکده (اختیاری)", fontSize = 11.5.sp) },
                         modifier = Modifier.weight(1.4f),
                         singleLine = true,
                         shape = TermChinDesign.ControlShape
@@ -191,21 +215,26 @@ fun EditCourseDialog(
                     }
                 }
 
-                Text(
-                    text = "گروه‌ها، ثبت‌نام‌ها و جزوات این درس بدون تغییر باقی می‌مانند.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
         },
         confirmButton = {
             Button(
                 onClick = {
+                    clearErrors()
                     if (name.isBlank()) {
                         errorMessage = "نام درس نمی‌تواند خالی باشد."
                         return@Button
                     }
-                    onConfirm(name, code, department, credits)
+                    if (code.isBlank()) {
+                        errorMessage = "کد درس نمی‌تواند خالی باشد."
+                        return@Button
+                    }
+                    val normalized = normalizeCode(code)
+                    if (normalized != normalizeCode(course.code) && normalized in existingCourseCodes) {
+                        errorMessage = "کد «${code.trim()}» قبلاً برای درس دیگری ثبت شده است."
+                        return@Button
+                    }
+                    onConfirm(name.trim(), code.trim(), department.trim(), credits)
                 },
                 modifier = Modifier.testTag("submit_edit_course_button")
             ) {

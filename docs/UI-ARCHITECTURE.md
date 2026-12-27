@@ -233,6 +233,32 @@ courses (`presentation/passedcourses`), academic records
 (`presentation/records`), end term (`presentation/endterm`) and settings
 (`presentation/settings`).
 
+#### Courses center (`presentation/courses`)
+
+- `CoursesUiState` carries both active and archived snapshots;
+  `filteredCourses` is produced by pure predicates in `ui/CourseFilters.kt`
+  (status scope, group/material presence, units, degree, department, day,
+  sessions-only) plus `courseMatchesSearch` (normalized multi-token search over
+  course/group/session fields). Archived rows live in their own snapshot and
+  only enter `filteredCourses` in the `ARCHIVED` scope.
+- `CoursesEvent` covers filters/search/sort, manual add, in-place course/group
+  edits, group deletion, per-card timetable toggling (`ToggleCourseTimetable`
+  enrolls exactly one group), archive/restore, permanent delete, document
+  CRUD/bookmark and details navigation (`OpenCourseDetails`/`CloseCourseDetails`,
+  attendance link via `Navigate`).
+- `CourseFormFeedback` (`id`, `form: CourseFormKind`, `success`, `message`) is
+  a one-shot signal: dialogs stay open and show repository failures inline while
+  preserving inputs, and `CoursesContent` closes only the matching dialog after
+  a success and emits `ClearCourseFormFeedback`.
+- Archive is an additive `Course.isArchived` flag (Room v9, migration 8→9).
+  `CourseRepository` keeps archived rows out of active queries/catalog import,
+  blocks group addition/planner/enrollment on them, preserves them on catalog
+  clear/snapshot/backup, and restores them as active with history intact.
+- `CourseDetailsView` is a subview of the Courses screen (not a new
+  `AppDestination`) rendered when `detailsCourseId` matches an active or
+  archived course; it reuses the real document dialog/opener and links to
+  `AppDestination.ATTENDANCE` instead of duplicating attendance.
+
 ### Adding a new screen or action
 
 1. Add the state fields and events to the feature contract.

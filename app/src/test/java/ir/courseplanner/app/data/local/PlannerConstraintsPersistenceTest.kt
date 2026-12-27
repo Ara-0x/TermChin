@@ -125,10 +125,12 @@ class PlannerConstraintsPersistenceTest {
             db.attendanceDao()
         )
 
-        // ALL_MIGRATIONS now runs 6→7→8 (hybrid attendance tables/column).
-        assertEquals(8, db.openHelper.readableDatabase.version)
+        // ALL_MIGRATIONS now runs 6→7→8→9 (hybrid attendance + course archive).
+        assertEquals(9, db.openHelper.readableDatabase.version)
         assertEquals(listOf("MATH101"), db.courseDao().getAllCoursesOnce().map { it.code })
         assertEquals(35, db.courseDao().getAllCoursesOnce().single().credits)
+        // v9 additive column defaults every existing course to active.
+        assertEquals(false, db.courseDao().getAllCoursesOnce().single().isArchived)
         assertEquals(PlannerConstraints.EMPTY, repository.getPlannerConstraintsOnce())
         // v8 tables exist and are empty right after migration, with no data loss.
         assertEquals(emptyList<Any>(), db.attendanceSessionDao().getAllSessionStatesOnce())

@@ -46,11 +46,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
 import ir.courseplanner.app.data.model.ClassSession
 import ir.courseplanner.app.data.model.Course
 import ir.courseplanner.app.data.model.WeekType
+import ir.courseplanner.app.data.model.normalizeCode
 import ir.courseplanner.app.engine.SectionSessionValidator
 import ir.courseplanner.app.ui.ManualSessionInput
+import ir.courseplanner.app.ui.presentation.courses.CourseFormFeedback
+import ir.courseplanner.app.ui.presentation.courses.CourseFormKind
 import ir.courseplanner.app.ui.toClassSession
 import ir.courseplanner.app.ui.theme.TermChinDesign
 import ir.courseplanner.app.ui.theme.AuroraSurface
@@ -76,7 +81,12 @@ fun AddSectionDialog(
     initialExamTimeRange: String? = null,
     initialSessions: List<ManualSessionInput>? = null,
     dialogTitle: String? = null,
-    confirmLabel: String? = null
+    confirmLabel: String? = null,
+    feedback: CourseFormFeedback? = null,
+    onClearFeedback: () -> Unit = {},
+    formKind: CourseFormKind = CourseFormKind.ADD_SECTION,
+    /** Group codes already used by this course (excluding self in edit mode). */
+    existingSectionCodes: Set<String> = emptySet(),
 ) {
     var sectionCode by remember(course, initialSectionCode) { mutableStateOf(initialSectionCode ?: "02") }
     var instructor by remember(course, initialInstructor) { mutableStateOf(initialInstructor ?: "") }
@@ -84,6 +94,14 @@ fun AddSectionDialog(
     var examTimeRange by remember(course, initialExamTimeRange) { mutableStateOf(initialExamTimeRange ?: "") }
 
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    val externalError = feedback
+        ?.takeIf { it.form == formKind && !it.success }
+        ?.message
+    val visibleError = errorMessage ?: externalError
+    val clearErrors: () -> Unit = {
+        errorMessage = null
+        if (feedback != null) onClearFeedback()
+    }
 
     val sessions = remember(course, initialSessions) {
         mutableStateListOf(
@@ -134,13 +152,21 @@ fun AddSectionDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                errorMessage?.let { error ->
+                Text(
+                    text = "فیلدهای ستاره‌دار الزامی‌اند. حذف یک گروه هیچ تأثیری روی خود درس ندارد.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                visibleError?.let { error ->
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(TermChinDesign.ChipShape)
                             .background(MaterialTheme.colorScheme.errorContainer)
                             .padding(8.dp)
+                            .testTag("section_form_error")
+                            .semantics(mergeDescendants = true) {}
                     ) {
                         Text(
                             text = error,
@@ -156,18 +182,20 @@ fun AddSectionDialog(
                 ) {
                     OutlinedTextField(
                         value = sectionCode,
-                        onValueChange = { sectionCode = it },
-                        label = { Text("شماره گروه", fontSize = 11.5.sp) },
+                        onValueChange = { sectionCode = it; clearErrors() },
+                        label = { Text("شماره گروه *", fontSize = 11.5.sp) },
                         placeholder = { Text("02") },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("input_section_code"),
                         singleLine = true,
                         shape = TermChinDesign.ControlShape
                     )
 
                     OutlinedTextField(
                         value = instructor,
-                        onValueChange = { instructor = it },
-                        label = { Text("نام استاد", fontSize = 11.5.sp) },
+                        onValueChange = { instructor = it; clearErrors() },
+                        label = { Text("نام استاد (اختیاری)", fontSize = 11.5.sp) },
                         placeholder = { Text("دکتر ...") },
                         modifier = Modifier.weight(1.5f),
                         singleLine = true,
@@ -181,8 +209,8 @@ fun AddSectionDialog(
                 ) {
                     OutlinedTextField(
                         value = examDate,
-                        onValueChange = { examDate = it },
-                        label = { Text("تاریخ امتحان", fontSize = 11.5.sp) },
+                        onValueChange = { examDate = it; clearErrors() },
+                        label = { Text("تاریخ امتحان (اختیاری)", fontSize = 11.5.sp) },
                         placeholder = { Text("1403/10/28") },
                         modifier = Modifier.weight(1f),
                         singleLine = true,
@@ -191,8 +219,8 @@ fun AddSectionDialog(
 
                     OutlinedTextField(
                         value = examTimeRange,
-                        onValueChange = { examTimeRange = it },
-                        label = { Text("ساعت امتحان", fontSize = 11.5.sp) },
+                        onValueChange = { examTimeRange = it; clearErrors() },
+                        label = { Text("ساعت امتحان (اختیاری)", fontSize = 11.5.sp) },
                         placeholder = { Text("09:00 - 12:00") },
                         modifier = Modifier.weight(1f),
                         singleLine = true,
@@ -229,7 +257,10 @@ fun AddSectionDialog(
 
                                 if (sessions.size > 1) {
                                     IconButton(
-                                        onClick = { sessions.removeAt(index) },
+                                        onClick = {
+                                            clearErrors()
+                                            sessions.removeAt(index)
+                                        },
                                         modifier = Modifier.size(TermChinDesign.MinTouchHeight)
                                     ) {
                                         Icon(
@@ -268,6 +299,7 @@ fun AddSectionDialog(
                                         DropdownMenuItem(
                                             text = { Text(dName) },
                                             onClick = {
+                                                clearErrors()
                                                 sessions[index] = sessionInput.copy(dayOfWeek = dIndex)
                                                 dayExpanded = false
                                             }
@@ -282,8 +314,11 @@ fun AddSectionDialog(
                             ) {
                                 OutlinedTextField(
                                     value = sessionInput.startTime,
-                                    onValueChange = { sessions[index] = sessionInput.copy(startTime = it) },
-                                    label = { Text("شروع (HH:mm)", fontSize = 11.5.sp) },
+                                    onValueChange = {
+                                        clearErrors()
+                                        sessions[index] = sessionInput.copy(startTime = it)
+                                    },
+                                    label = { Text("شروع (HH:mm) *", fontSize = 11.5.sp) },
                                     modifier = Modifier.weight(1f),
                                     singleLine = true,
                                     shape = TermChinDesign.ChipShape
@@ -291,8 +326,11 @@ fun AddSectionDialog(
 
                                 OutlinedTextField(
                                     value = sessionInput.endTime,
-                                    onValueChange = { sessions[index] = sessionInput.copy(endTime = it) },
-                                    label = { Text("پایان (HH:mm)", fontSize = 11.5.sp) },
+                                    onValueChange = {
+                                        clearErrors()
+                                        sessions[index] = sessionInput.copy(endTime = it)
+                                    },
+                                    label = { Text("پایان (HH:mm) *", fontSize = 11.5.sp) },
                                     modifier = Modifier.weight(1f),
                                     singleLine = true,
                                     shape = TermChinDesign.ChipShape
@@ -302,7 +340,7 @@ fun AddSectionDialog(
                             OutlinedTextField(
                                 value = sessionInput.location,
                                 onValueChange = { sessions[index] = sessionInput.copy(location = it) },
-                                label = { Text("محل کلاس", fontSize = 11.5.sp) },
+                                label = { Text("محل کلاس (اختیاری)", fontSize = 11.5.sp) },
                                 modifier = Modifier.fillMaxWidth(),
                                 singleLine = true,
                                 shape = TermChinDesign.ChipShape
@@ -334,7 +372,10 @@ fun AddSectionDialog(
                                                 else MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
                                                 TermChinDesign.ChipShape
                                             )
-                                            .clickable { sessions[index] = sessionInput.copy(weekType = type) }
+                                            .clickable {
+                                                clearErrors()
+                                                sessions[index] = sessionInput.copy(weekType = type)
+                                            }
                                             .padding(vertical = 6.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -377,10 +418,16 @@ fun AddSectionDialog(
         },
         confirmButton = {
             Button(
+                modifier = Modifier.testTag("submit_section_button"),
                 onClick = {
+                    clearErrors()
                     if (sectionCode.isBlank()) {
                         // Never invent a group number: a blank code is an error.
                         errorMessage = "کد گروه نمی‌تواند خالی باشد."
+                        return@Button
+                    }
+                    if (existingSectionCodes.any { normalizeCode(it) == normalizeCode(sectionCode) }) {
+                        errorMessage = "کد گروه «${sectionCode.trim()}» قبلاً برای همین درس ثبت شده است."
                         return@Button
                     }
                     for ((idx, sess) in sessions.withIndex()) {

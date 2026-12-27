@@ -20,7 +20,7 @@ import ir.courseplanner.app.data.model.CourseSection
 import ir.courseplanner.app.data.model.PassedCourse
 
 /** Single source of truth for the Room schema version (used by backup manifests too). */
-const val APP_DATABASE_VERSION = 8
+const val APP_DATABASE_VERSION = 9
 
 @Database(
     entities = [
@@ -262,12 +262,26 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v9 adds per-course soft archiving. Purely additive: a defaulted
+         * boolean column, so every existing course, group, session, document,
+         * attendance record and term archive survives the upgrade untouched.
+         */
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `courses` ADD COLUMN `isArchived` INTEGER NOT NULL DEFAULT 0"
+                )
+            }
+        }
+
         val ALL_MIGRATIONS = arrayOf(
             MIGRATION_3_4,
             MIGRATION_4_5,
             MIGRATION_5_6,
             MIGRATION_6_7,
-            MIGRATION_7_8
+            MIGRATION_7_8,
+            MIGRATION_8_9
         )
 
         fun getDatabase(context: Context): AppDatabase {

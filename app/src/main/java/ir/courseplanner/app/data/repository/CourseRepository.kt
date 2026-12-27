@@ -55,7 +55,11 @@ class CourseRepository(
     private val attendancePolicyDao: AttendancePolicyDao = db.attendancePolicyDao()
 ) {
     val allCourses: Flow<List<Course>> = courseDao.getAllCourses()
+    /** Active (non-archived) courses: the single source for active app flows. */
     val coursesWithSections: Flow<List<CourseWithSections>> = courseDao.getCoursesWithSections()
+    /** Soft-archived courses with all of their preserved groups, sessions and history. */
+    val archivedCoursesWithSections: Flow<List<CourseWithSections>> =
+        courseDao.getArchivedCoursesWithSections()
     val selectedForGeneration: Flow<List<CourseWithSections>> = courseDao.getCoursesSelectedForGeneration()
     val enrolledSections: Flow<List<SectionWithDetails>> = sectionDao.getEnrolledSections()
     val allSectionsWithDetails: Flow<List<SectionWithDetails>> = sectionDao.getAllSectionsWithDetails()
@@ -214,11 +218,15 @@ class CourseRepository(
             insertAll(listOf(item))
             return
         }
+        // Archived courses are a preserved snapshot of the user's history:
+        // re-importing the portal catalog must never rewrite or prune them.
+        if (existing.isArchived) return
         // Catalog fields refresh; the user's own flags survive the re-import.
         courseDao.updateCourse(
             item.course.copy(
                 id = existing.id,
-                isSelectedForGeneration = existing.isSelectedForGeneration
+                isSelectedForGeneration = existing.isSelectedForGeneration,
+                isArchived = existing.isArchived
             )
         )
         // Sections are matched in NORMALIZED form too, for the same reason:
@@ -314,7 +322,8 @@ class CourseRepository(
         sessions: List<ClassSession>
     ): AddSectionResult = db.withTransaction {
         if (section.sectionCode.isBlank()) return@withTransaction AddSectionResult.BlankCode
-        courseDao.getCourseById(courseId) ?: return@withTransaction AddSectionResult.CourseNotFound
+        val owner = courseDao.getCourseById(courseId) ?: return@withTransaction AddSectionResult.CourseNotFound
+        if (owner.isArchived) return@withTransaction AddSectionResult.CourseArchived
         val newCode = normalizeCode(section.sectionCode)
         val duplicate = sectionDao.getSectionsByCourseId(courseId)
             .any { normalizeCode(it.sectionCode) == newCode }
@@ -352,6 +361,8 @@ class CourseRepository(
         data object DuplicateCode : AddSectionResult
         data object BlankCode : AddSectionResult
         data object CourseNotFound : AddSectionResult
+        /** Archived courses are read-only until restored. */
+        data object CourseArchived : AddSectionResult
         data object ConflictingSessions : AddSectionResult
         data object InvalidSessions : AddSectionResult
     }
@@ -463,19 +474,53 @@ class CourseRepository(
     }
 
     suspend fun toggleCourseSelectedForGeneration(courseId: Long, isSelected: Boolean) {
-        courseDao.setCourseSelectedForGeneration(courseId, isSelected)
+        db.withTransaction {
+            val course = courseDao.getCourseById(courseId) ?: return@withTransaction
+            if (course.isArchived) return@withTransaction
+            courseDao.setCourseSelectedForGeneration(courseId, isSelected)
+        }
     }
 
     suspend fun setSectionEnrolled(section: SectionWithDetails, isEnrolled: Boolean) {
         db.withTransaction {
+            val freshSection = sectionDao.getSectionById(section.section.id)
+                ?: return@withTransaction
+            val owner = courseDao.getCourseById(freshSection.courseId)
+                ?: return@withTransaction
+            if (owner.isArchived) return@withTransaction
             if (isEnrolled) {
                 // Unenroll other sections of the same course so only 1 section is enrolled per course
-                sectionDao.unenrollAllForCourse(section.course.id)
-                sectionDao.setSectionEnrolled(section.section.id, true)
+                sectionDao.unenrollAllForCourse(owner.id)
+                sectionDao.setSectionEnrolled(freshSection.id, true)
             } else {
-                sectionDao.setSectionEnrolled(section.section.id, false)
+                sectionDao.setSectionEnrolled(freshSection.id, false)
             }
         }
+    }
+
+    /**
+     * Soft-archives a live course in ONE transaction:
+     * - clears the planner opt-in and every enrolled group (so it leaves the
+     *   weekly timetable and generator immediately);
+     * - keeps the course row, groups, sessions, documents and attendance
+     *   records intact under the archive for restore or history review.
+     */
+    suspend fun archiveCourse(courseId: Long): Boolean = db.withTransaction {
+        courseDao.getCourseById(courseId) ?: return@withTransaction false
+        sectionDao.unenrollAllForCourse(courseId)
+        courseDao.setCourseArchived(courseId)
+        true
+    }
+
+    /**
+     * Restores an archived course to the active list. Its data was never
+     * deleted, so restoration only flips the flag; the student explicitly
+     * re-adds it to the timetable/planner afterwards.
+     */
+    suspend fun restoreCourse(courseId: Long): Boolean = db.withTransaction {
+        courseDao.getCourseById(courseId) ?: return@withTransaction false
+        courseDao.setCourseRestored(courseId)
+        true
     }
 
     /**
@@ -734,7 +779,8 @@ class CourseRepository(
     ): EndTermResult = db.withTransaction {
         val snapshot = courseDao.getCoursesWithSectionsOnce()
         val currentCourses = snapshot.filter { cws ->
-            cws.course.isSelectedForGeneration || cws.sections.any { it.section.isEnrolled }
+            !cws.course.isArchived &&
+                (cws.course.isSelectedForGeneration || cws.sections.any { it.section.isEnrolled })
         }
         if (currentCourses.isEmpty()) return@withTransaction EndTermResult.NoCourses
 
@@ -869,8 +915,10 @@ class CourseRepository(
                 // Recomputed after "my courses" removal: only rows that are
                 // neither selected nor enrolled may be dropped.
                 val enrolledIds = sectionDao.getEnrolledCourseIdsOnce().toSet()
+                // Archived courses are preserved history and only removed by an
+                // explicit per-course permanent delete from the archive view.
                 val catalogIds = courseDao.getAllCoursesOnce()
-                    .filter { !it.isSelectedForGeneration && it.id !in enrolledIds }
+                    .filter { !it.isArchived && !it.isSelectedForGeneration && it.id !in enrolledIds }
                     .map { it.id }
                 if (catalogIds.isNotEmpty()) courseDao.deleteCoursesByIds(catalogIds)
             }

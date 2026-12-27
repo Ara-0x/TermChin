@@ -60,6 +60,8 @@ import ir.courseplanner.app.ui.presentation.app.AppEvent
 import ir.courseplanner.app.ui.presentation.app.AppUiState
 import ir.courseplanner.app.ui.presentation.attendance.AttendanceEvent
 import ir.courseplanner.app.ui.presentation.attendance.AttendanceUiState
+import ir.courseplanner.app.ui.presentation.courses.CourseFormFeedback
+import ir.courseplanner.app.ui.presentation.courses.CourseFormKind
 import ir.courseplanner.app.ui.presentation.courses.CoursesEvent
 import ir.courseplanner.app.ui.presentation.courses.CoursesUiState
 import ir.courseplanner.app.ui.presentation.documents.DocumentsEvent
@@ -229,14 +231,6 @@ data class AcademicRecordsSummary(
     val passedCredits: Int = 0
 )
 
-enum class CourseStatusFilter(val titleFa: String) {
-    // There is intentionally no «واحدهای من» tab: every enrolled course is
-    // already inside «دروس من», so a third tab duplicated the same list and
-    // made the course page read as a form instead of a list.
-    MY_COURSES("دروس من"),
-    ALL("همه دروس")
-}
-
 enum class CourseSortOrder(val titleFa: String) {
     NAME("نام درس"),
     CREDITS_DESC("بیشترین واحد"),
@@ -291,6 +285,17 @@ class CoursePlannerViewModel @Inject constructor(
                 .collect { (sections, preferences) ->
                     syncRemindersAndWidgets(sections, preferences)
                 }
+        }
+        viewModelScope.launch {
+            try {
+                repository.coursesWithSections.first()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("CoursePlannerVM", "Initial courses load failed", e)
+            } finally {
+                _coursesDataLoaded.value = true
+            }
         }
     }
 
@@ -366,6 +371,22 @@ class CoursePlannerViewModel @Inject constructor(
     private val _onlyWithSessions = MutableStateFlow(false)
     val onlyWithSessions: StateFlow<Boolean> = _onlyWithSessions.asStateFlow()
 
+    private val _groupFilter = MutableStateFlow(CourseGroupFilter.ALL)
+    val groupFilter: StateFlow<CourseGroupFilter> = _groupFilter.asStateFlow()
+
+    private val _materialFilter = MutableStateFlow(CourseMaterialFilter.ALL)
+    val materialFilter: StateFlow<CourseMaterialFilter> = _materialFilter.asStateFlow()
+
+    private val _detailsCourseId = MutableStateFlow<Long?>(null)
+    val detailsCourseId: StateFlow<Long?> = _detailsCourseId.asStateFlow()
+
+    private val _courseFormFeedback = MutableStateFlow<CourseFormFeedback?>(null)
+    val courseFormFeedback: StateFlow<CourseFormFeedback?> = _courseFormFeedback.asStateFlow()
+    private var nextCourseFormFeedbackId = 1L
+
+    /** False only until Room delivers the first courses snapshot (loading UI). */
+    private val _coursesDataLoaded = MutableStateFlow(false)
+
     private val _optimizationPreference = MutableStateFlow(OptimizationPreference.BALANCED)
     val optimizationPreference: StateFlow<OptimizationPreference> = _optimizationPreference.asStateFlow()
 
@@ -377,6 +398,10 @@ class CoursePlannerViewModel @Inject constructor(
 
     val coursesWithSections: StateFlow<List<CourseWithSections>> = repository.coursesWithSections
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val archivedCoursesWithSections: StateFlow<List<CourseWithSections>> =
+        repository.archivedCoursesWithSections
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val allCourses: StateFlow<List<Course>> = repository.allCourses
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -410,6 +435,11 @@ class CoursePlannerViewModel @Inject constructor(
 
     val documentCountByCourse: StateFlow<Map<Long, Int>> = documentsWithCourse
         .map { docs -> docs.groupingBy { it.course.id }.eachCount() }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    val documentsByCourse: StateFlow<Map<Long, List<CourseDocument>>> = allDocuments
+        .map { docs -> docs.groupBy { it.courseId } }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
@@ -465,34 +495,28 @@ class CoursePlannerViewModel @Inject constructor(
         }
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    // Filtered courses: text/department/status/sort first, then the extra
-    // catalog filters (units, degree, day, has-sessions). Two typed stages
-    // keep the combine overloads simple and null-safe.
-    private val baseFilteredCourses: StateFlow<List<CourseWithSections>> = combine(
+    // Filtered courses: scope + text/department/sort first, then units, degree,
+    // day, has-sessions, groups and syllabus filters. Each stage is a pure
+    // predicate over the stored entities so the results stay unit-testable.
+    private val courseScopeSlice = combine(
         coursesWithSections,
+        archivedCoursesWithSections,
         _searchQuery,
+    ) { active, archived, query -> Triple(active, archived, query) }
+
+    private val baseFilteredCourses: StateFlow<List<CourseWithSections>> = combine(
+        courseScopeSlice,
         _selectedDepartment,
         _statusFilter,
-        _sortOrder
-    ) { courses, query, dept, status, sort ->
-        val filtered = courses.filter { cws ->
-            val matchQuery = query.isBlank() ||
-                cws.course.name.contains(query, ignoreCase = true) ||
-                cws.course.code.contains(query, ignoreCase = true) ||
-                cws.sections.any { it.section.instructor.contains(query, ignoreCase = true) }
-
-            val matchDept = dept == null || cws.course.department.equals(dept, ignoreCase = true)
-
-            val matchStatus = when (status) {
-                CourseStatusFilter.ALL -> true
-                CourseStatusFilter.MY_COURSES ->
-                    cws.course.isSelectedForGeneration ||
-                        cws.sections.any { it.section.isEnrolled }
-            }
-
-            matchQuery && matchDept && matchStatus
+        _sortOrder,
+    ) { (active, archived, query), dept, status, sort ->
+        val source = if (status == CourseStatusFilter.ARCHIVED) archived else active
+        val filtered = source.filter { cws ->
+            val matchQuery = courseMatchesSearch(cws, query)
+            val matchDept = dept == null ||
+                cws.course.department.equals(dept, ignoreCase = true)
+            status.matches(cws) && matchQuery && matchDept
         }
-
         when (sort) {
             CourseSortOrder.NAME -> filtered.sortedBy { it.course.name }
             CourseSortOrder.CREDITS_DESC -> filtered.sortedByDescending { it.course.credits }
@@ -500,18 +524,30 @@ class CoursePlannerViewModel @Inject constructor(
         }
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val filteredCourses: StateFlow<List<CourseWithSections>> = combine(
+    private val preFilteredCourses: StateFlow<List<CourseWithSections>> = combine(
         baseFilteredCourses,
         _unitsFilter,
         _degreeFilter,
         _dayFilter,
-        _onlyWithSessions
+        _onlyWithSessions,
     ) { courses, units, degree, day, withSessions ->
         courses.filter { cws ->
             units.matches(cws.course.credits) &&
                 degree.matches(cws.course.degree) &&
                 (day == null || courseHasSessionOnDay(cws, day)) &&
                 (!withSessions || courseHasAnySession(cws))
+        }
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val filteredCourses: StateFlow<List<CourseWithSections>> = combine(
+        preFilteredCourses,
+        _groupFilter,
+        _materialFilter,
+        documentCountByCourse,
+    ) { courses, groupFilter, materialFilter, docCounts ->
+        courses.filter { cws ->
+            groupFilter.matches(cws) &&
+                materialFilter.matches(docCounts[cws.course.id] ?: 0)
         }
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -618,6 +654,22 @@ class CoursePlannerViewModel @Inject constructor(
 
     val academicTerms: StateFlow<List<AcademicTermWithCourses>> = repository.academicTerms
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** Latest archived-term label per course id (for archived-course history rows). */
+    val lastArchivedTermByCourse: StateFlow<Map<Long, String>> = academicTerms
+        .map { terms ->
+            val result = mutableMapOf<Long, String>()
+            terms.sortedBy { it.term.endedAt }.forEach { termWithCourses ->
+                termWithCourses.courses.forEach { archived ->
+                    if (archived.course.courseId > 0L) {
+                        result[archived.course.courseId] = termWithCourses.term.name
+                    }
+                }
+            }
+            result
+        }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     /**
      * Overall record facts. Credits are summed over DISTINCT normalized codes,
@@ -818,6 +870,39 @@ class CoursePlannerViewModel @Inject constructor(
         _onlyWithSessions.value = only
     }
 
+    fun setGroupFilter(filter: CourseGroupFilter) {
+        _groupFilter.value = filter
+    }
+
+    fun setMaterialFilter(filter: CourseMaterialFilter) {
+        _materialFilter.value = filter
+    }
+
+    fun openCourseDetails(courseId: Long) {
+        _detailsCourseId.value = courseId
+    }
+
+    fun closeCourseDetails() {
+        _detailsCourseId.value = null
+    }
+
+    fun clearCourseFormFeedback() {
+        _courseFormFeedback.value = null
+    }
+
+    private fun publishCourseFormFeedback(
+        form: CourseFormKind,
+        success: Boolean,
+        message: String,
+    ) {
+        _courseFormFeedback.value = CourseFormFeedback(
+            id = nextCourseFormFeedbackId++,
+            form = form,
+            success = success,
+            message = message,
+        )
+    }
+
     // Add-course discovery screen state: its own local search keeps the
     // Courses tab search untouched, but both read the same Room sources.
     private val _addCourseQuery = MutableStateFlow("")
@@ -875,6 +960,8 @@ class CoursePlannerViewModel @Inject constructor(
         if (_degreeFilter.value != CourseDegreeFilter.ALL) count++
         if (_dayFilter.value != null) count++
         if (_onlyWithSessions.value) count++
+        if (_groupFilter.value != CourseGroupFilter.ALL) count++
+        if (_materialFilter.value != CourseMaterialFilter.ALL) count++
         return count
     }
 
@@ -887,6 +974,8 @@ class CoursePlannerViewModel @Inject constructor(
         _degreeFilter.value = CourseDegreeFilter.ALL
         _dayFilter.value = null
         _onlyWithSessions.value = false
+        _groupFilter.value = CourseGroupFilter.ALL
+        _materialFilter.value = CourseMaterialFilter.ALL
     }
 
     fun setColorTheme(theme: AppColorTheme) {
@@ -1673,59 +1762,70 @@ class CoursePlannerViewModel @Inject constructor(
         examEndTime: String,
         sessions: List<ManualSessionInput>
     ) {
+        val fail: (String) -> Unit = { message ->
+            showError(message)
+            publishCourseFormFeedback(CourseFormKind.ADD_COURSE, success = false, message = message)
+        }
         if (name.isBlank()) {
-            showError("نام درس نمی‌تواند خالی باشد.")
+            fail("نام درس نمی‌تواند خالی باشد.")
             return
         }
         if (code.isBlank()) {
-            showError("کد درس الزامی است؛ لطفاً کد واقعی درس را وارد کنید.")
+            fail("کد درس الزامی است؛ لطفاً کد واقعی درس را وارد کنید.")
             return
         }
         if (sectionCode.isBlank()) {
-            showError("کد گروه نمی‌تواند خالی باشد.")
+            fail("کد گروه نمی‌تواند خالی باشد.")
             return
         }
-        launchDbWrite(onErrorMessage = { "افزودن درس ناموفق بود؛ لطفاً دوباره تلاش کنید." }) {
-            val course = Course(
-                code = code.trim(),
-                name = name.trim(),
-                department = department.trim(),
-                credits = credits.coerceIn(1, 20),
-                isSelectedForGeneration = true
-            )
-            val section = CourseSection(
-                courseId = 0,
-                sectionCode = sectionCode.trim(),
-                instructor = instructor.trim(),
-                capacity = 30,
-                examDate = examDate.trim(),
-                examStartTime = examStartTime.trim(),
-                examEndTime = examEndTime.trim(),
-                isEnrolled = false
-            )
-            val sessionEntities = sessions.toSessionEntities(sectionId = 0)
-            // `Success` already reported the new id through the info message; the
-            // remaining branches turn every refusal into a visible reason.
-            when (repository.addManualCourse(course, section, sessionEntities)) {
-                is CourseRepository.AddCourseResult.Success -> {
-                    if (passedCourseCodes.value.contains(normalizeCode(code))) {
-                        showInfo(
+        viewModelScope.launch {
+            try {
+                val course = Course(
+                    code = code.trim(),
+                    name = name.trim(),
+                    department = department.trim(),
+                    credits = credits.coerceIn(1, 20),
+                    isSelectedForGeneration = true
+                )
+                val section = CourseSection(
+                    courseId = 0,
+                    sectionCode = sectionCode.trim(),
+                    instructor = instructor.trim(),
+                    capacity = 30,
+                    examDate = examDate.trim(),
+                    examStartTime = examStartTime.trim(),
+                    examEndTime = examEndTime.trim(),
+                    isEnrolled = false
+                )
+                val sessionEntities = sessions.toSessionEntities(sectionId = 0)
+                // Every branch reports through courseFormFeedback as well so the
+                // dialog can keep the student's inputs and show the reason inline.
+                when (val result = repository.addManualCourse(course, section, sessionEntities)) {
+                    is CourseRepository.AddCourseResult.Success -> {
+                        val message = if (passedCourseCodes.value.contains(normalizeCode(code))) {
                             "درس «${name.trim()}» اضافه شد؛ هشدار: این درس قبلاً در سوابق پاس‌شده ثبت شده است."
-                        )
-                    } else {
-                        showInfo("درس «${name.trim()}» با موفقیت اضافه شد.")
+                        } else {
+                            "درس «${name.trim()}» با موفقیت اضافه شد."
+                        }
+                        showInfo(message)
+                        publishCourseFormFeedback(CourseFormKind.ADD_COURSE, success = true, message = message)
                     }
+                    CourseRepository.AddCourseResult.DuplicateCode ->
+                        fail("کد «${code.trim()}» قبلاً برای درس دیگری ثبت شده است.")
+                    CourseRepository.AddCourseResult.BlankCode ->
+                        fail("کد درس نمی‌تواند خالی باشد.")
+                    CourseRepository.AddCourseResult.BlankSectionCode ->
+                        fail("کد گروه نمی‌تواند خالی باشد.")
+                    CourseRepository.AddCourseResult.ConflictingSessions ->
+                        fail("جلسات این گروه با هم تداخل دارند؛ بازه‌های ساعتی را اصلاح کنید.")
+                    CourseRepository.AddCourseResult.InvalidSessions ->
+                        fail("ساعت یکی از جلسات نامعتبر است؛ فرمت درست 08:00 و شروع قبل از پایان باشد.")
                 }
-                CourseRepository.AddCourseResult.DuplicateCode ->
-                    showError("کد «${code.trim()}» قبلاً برای درس دیگری ثبت شده است.")
-                CourseRepository.AddCourseResult.BlankCode ->
-                    showError("کد درس نمی‌تواند خالی باشد.")
-                CourseRepository.AddCourseResult.BlankSectionCode ->
-                    showError("کد گروه نمی‌تواند خالی باشد.")
-                CourseRepository.AddCourseResult.ConflictingSessions ->
-                    showError("جلسات این گروه با هم تداخل دارند؛ بازه‌های ساعتی را اصلاح کنید.")
-                CourseRepository.AddCourseResult.InvalidSessions ->
-                    showError("ساعت یکی از جلسات نامعتبر است؛ فرمت درست 08:00 و شروع قبل از پایان باشد.")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("CoursePlannerVM", "DB write failed", e)
+                fail("افزودن درس ناموفق بود؛ لطفاً دوباره تلاش کنید.")
             }
         }
     }
@@ -1739,37 +1839,52 @@ class CoursePlannerViewModel @Inject constructor(
         examEndTime: String,
         sessions: List<ManualSessionInput>
     ) {
+        val fail: (String) -> Unit = { message ->
+            showError(message)
+            publishCourseFormFeedback(CourseFormKind.ADD_SECTION, success = false, message = message)
+        }
         if (sectionCode.isBlank()) {
-            showError("کد گروه نمی‌تواند خالی باشد.")
+            fail("کد گروه نمی‌تواند خالی باشد.")
             return
         }
-        launchDbWrite(onErrorMessage = { "افزودن گروه ناموفق بود؛ لطفاً دوباره تلاش کنید." }) {
-            val section = CourseSection(
-                courseId = courseId,
-                sectionCode = sectionCode.trim(),
-                instructor = instructor.trim(),
-                capacity = 30,
-                examDate = examDate.trim(),
-                examStartTime = examStartTime.trim(),
-                examEndTime = examEndTime.trim(),
-                isEnrolled = false
-            )
-            when (
-                repository.addSectionToCourse(courseId, section, sessions.toSessionEntities(sectionId = 0))
-            ) {
-                is CourseRepository.AddSectionResult.Success -> {
-                    showInfo("گروه ${sectionCode.trim()} با موفقیت به درس افزوده شد.")
+        viewModelScope.launch {
+            try {
+                val section = CourseSection(
+                    courseId = courseId,
+                    sectionCode = sectionCode.trim(),
+                    instructor = instructor.trim(),
+                    capacity = 30,
+                    examDate = examDate.trim(),
+                    examStartTime = examStartTime.trim(),
+                    examEndTime = examEndTime.trim(),
+                    isEnrolled = false
+                )
+                when (
+                    repository.addSectionToCourse(courseId, section, sessions.toSessionEntities(sectionId = 0))
+                ) {
+                    is CourseRepository.AddSectionResult.Success -> {
+                        val message = "گروه ${sectionCode.trim()} با موفقیت به درس افزوده شد."
+                        showInfo(message)
+                        publishCourseFormFeedback(CourseFormKind.ADD_SECTION, success = true, message = message)
+                    }
+                    CourseRepository.AddSectionResult.DuplicateCode ->
+                        fail("کد گروه «${sectionCode.trim()}» قبلاً برای همین درس ثبت شده است.")
+                    CourseRepository.AddSectionResult.BlankCode ->
+                        fail("کد گروه نمی‌تواند خالی باشد.")
+                    CourseRepository.AddSectionResult.CourseNotFound ->
+                        fail("درس موردنظر یافت نشد؛ ممکن است حذف شده باشد.")
+                    CourseRepository.AddSectionResult.CourseArchived ->
+                        fail("این درس آرشیو شده است؛ برای تغییر گروه‌ها ابتدا آن را بازیابی کنید.")
+                    CourseRepository.AddSectionResult.ConflictingSessions ->
+                        fail("جلسات این گروه با هم تداخل دارند؛ بازه‌های ساعتی را اصلاح کنید.")
+                    CourseRepository.AddSectionResult.InvalidSessions ->
+                        fail("ساعت یکی از جلسات نامعتبر است؛ فرمت درست 08:00 و شروع قبل از پایان باشد.")
                 }
-                CourseRepository.AddSectionResult.DuplicateCode ->
-                    showError("کد گروه «${sectionCode.trim()}» قبلاً برای همین درس ثبت شده است.")
-                CourseRepository.AddSectionResult.BlankCode ->
-                    showError("کد گروه نمی‌تواند خالی باشد.")
-                CourseRepository.AddSectionResult.CourseNotFound ->
-                    showError("درس موردنظر یافت نشد؛ ممکن است حذف شده باشد.")
-                CourseRepository.AddSectionResult.ConflictingSessions ->
-                    showError("جلسات این گروه با هم تداخل دارند؛ بازه‌های ساعتی را اصلاح کنید.")
-                CourseRepository.AddSectionResult.InvalidSessions ->
-                    showError("ساعت یکی از جلسات نامعتبر است؛ فرمت درست 08:00 و شروع قبل از پایان باشد.")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("CoursePlannerVM", "DB write failed", e)
+                fail("افزودن گروه ناموفق بود؛ لطفاً دوباره تلاش کنید.")
             }
         }
     }
@@ -1781,41 +1896,109 @@ class CoursePlannerViewModel @Inject constructor(
     fun deleteCourse(courseId: Long, courseName: String) {
         launchDbWrite(onErrorMessage = { "حذف درس ناموفق بود؛ لطفاً دوباره تلاش کنید." }) {
             repository.deleteCourse(courseId)
+            if (_detailsCourseId.value == courseId) _detailsCourseId.value = null
             showInfo("درس «$courseName» حذف شد.")
         }
     }
 
+    /**
+     * Soft-archives a course: it leaves the timetable/planner and active list
+     * but keeps its groups, sessions, documents and attendance history.
+     */
+    fun archiveCourse(courseId: Long, courseName: String) {
+        launchDbWrite(onErrorMessage = { "آرشیو درس ناموفق بود؛ لطفاً دوباره تلاش کنید." }) {
+            if (repository.archiveCourse(courseId)) {
+                if (_detailsCourseId.value == courseId) _detailsCourseId.value = null
+                showInfo("درس «$courseName» به آرشیو منتقل شد؛ تاریخچه و جزوه‌های آن حفظ شد.")
+            } else {
+                showError("درس موردنظر یافت نشد؛ ممکن است حذف شده باشد.")
+            }
+        }
+    }
+
+    fun restoreCourse(courseId: Long, courseName: String) {
+        launchDbWrite(onErrorMessage = { "بازیابی درس ناموفق بود؛ لطفاً دوباره تلاش کنید." }) {
+            if (repository.restoreCourse(courseId)) {
+                showInfo("درس «$courseName» بازیابی شد و دوباره در دروس فعال قرار گرفت.")
+            } else {
+                showError("درس موردنظر یافت نشد؛ ممکن است حذف شده باشد.")
+            }
+        }
+    }
+
+    /**
+     * Card-level timetable toggle. Adding enrolls one group (the already
+     * enrolled one if any, otherwise the first group); the repository clears
+     * any other enrolled group of the same course so duplicates are impossible.
+     */
+    fun toggleCourseInTimetable(courseId: Long, inTimetable: Boolean) {
+        launchDbWrite(onErrorMessage = { "تغییر وضعیت برنامه هفتگی ناموفق بود." }) {
+            val course = coursesWithSections.value.firstOrNull { it.course.id == courseId }
+            if (course == null) {
+                showError("درس موردنظر یافت نشد؛ ممکن است حذف شده باشد.")
+                return@launchDbWrite
+            }
+            val courseSections = sectionsByCourse.value[courseId].orEmpty()
+            if (inTimetable) {
+                val target = courseSections.firstOrNull { it.section.isEnrolled }
+                    ?: courseSections.firstOrNull()
+                if (target == null) {
+                    showError("درس «${course.course.name}» هنوز گروهی ندارد؛ ابتدا یک گروه تعریف کنید.")
+                    return@launchDbWrite
+                }
+                repository.setSectionEnrolled(target, true)
+                showInfo("گروه ${target.section.sectionCode} از «${course.course.name}» به برنامه هفتگی اضافه شد.")
+            } else {
+                val enrolled = courseSections.firstOrNull { it.section.isEnrolled }
+                if (enrolled != null) {
+                    repository.setSectionEnrolled(enrolled, false)
+                    showInfo("درس «${course.course.name}» از برنامه هفتگی خارج شد.")
+                }
+            }
+        }
+    }
+
     fun updateCourse(courseId: Long, name: String, code: String, department: String, credits: Int) {
+        val fail: (String) -> Unit = { message ->
+            showError(message)
+            publishCourseFormFeedback(CourseFormKind.EDIT_COURSE, success = false, message = message)
+        }
         if (name.isBlank()) {
-            showError("نام درس نمی‌تواند خالی باشد.")
+            fail("نام درس نمی‌تواند خالی باشد.")
             return
         }
         if (code.isBlank()) {
-            showError("کد درس نمی‌تواند خالی باشد.")
+            fail("کد درس نمی‌تواند خالی باشد.")
             return
         }
-        launchDbWrite(onErrorMessage = { "ذخیره تغییرات درس ناموفق بود." }) {
-            when (
-                repository.updateCourseDetails(
-                    courseId = courseId,
-                    name = name.trim(),
-                    code = code.trim(),
-                    department = department.trim(),
-                    credits = credits.coerceIn(1, 20)
-                )
-            ) {
-                CourseRepository.UpdateCourseResult.Success -> {
-                    showInfo("تغییرات درس «${name.trim()}» ذخیره شد.")
+        viewModelScope.launch {
+            try {
+                when (
+                    repository.updateCourseDetails(
+                        courseId = courseId,
+                        name = name.trim(),
+                        code = code.trim(),
+                        department = department.trim(),
+                        credits = credits.coerceIn(1, 20)
+                    )
+                ) {
+                    CourseRepository.UpdateCourseResult.Success -> {
+                        val message = "تغییرات درس «${name.trim()}» ذخیره شد."
+                        showInfo(message)
+                        publishCourseFormFeedback(CourseFormKind.EDIT_COURSE, success = true, message = message)
+                    }
+                    CourseRepository.UpdateCourseResult.DuplicateCode ->
+                        fail("کد «${code.trim()}» قبلاً برای درس دیگری ثبت شده است.")
+                    CourseRepository.UpdateCourseResult.BlankCode ->
+                        fail("کد درس نمی‌تواند خالی باشد.")
+                    CourseRepository.UpdateCourseResult.NotFound ->
+                        fail("درس موردنظر یافت نشد؛ ممکن است حذف شده باشد.")
                 }
-                CourseRepository.UpdateCourseResult.DuplicateCode -> {
-                    showError("کد «${code.trim()}» قبلاً برای درس دیگری ثبت شده است.")
-                }
-                CourseRepository.UpdateCourseResult.BlankCode -> {
-                    showError("کد درس نمی‌تواند خالی باشد.")
-                }
-                CourseRepository.UpdateCourseResult.NotFound -> {
-                    showError("درس موردنظر یافت نشد؛ ممکن است حذف شده باشد.")
-                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("CoursePlannerVM", "DB write failed", e)
+                fail("ذخیره تغییرات درس ناموفق بود.")
             }
         }
     }
@@ -1841,50 +2024,58 @@ class CoursePlannerViewModel @Inject constructor(
         examEndTime: String,
         sessions: List<ManualSessionInput>
     ) {
+        val fail: (String) -> Unit = { message ->
+            showError(message)
+            publishCourseFormFeedback(CourseFormKind.EDIT_SECTION, success = false, message = message)
+        }
         if (sectionCode.isBlank()) {
-            showError("کد گروه نمی‌تواند خالی باشد.")
+            fail("کد گروه نمی‌تواند خالی باشد.")
             return
         }
-        launchDbWrite(onErrorMessage = { "ذخیره تغییرات گروه ناموفق بود." }) {
-            val sessionEntities = sessions.map { input ->
-                ClassSession(
-                    sectionId = sectionId,
-                    dayOfWeek = input.dayOfWeek,
-                    startTime = input.startTime.trim(),
-                    endTime = input.endTime.trim(),
-                    location = input.location.trim(),
-                    weekType = input.weekType
-                )
-            }
-            when (
-                repository.updateSectionDetails(
-                    sectionId = sectionId,
-                    sectionCode = sectionCode,
-                    instructor = instructor,
-                    examDate = examDate,
-                    examStartTime = examStartTime,
-                    examEndTime = examEndTime,
-                    sessions = sessionEntities
-                )
-            ) {
-                CourseRepository.UpdateSectionResult.Success -> {
-                    showInfo("تغییرات گروه «${sectionCode.trim()}» ذخیره شد.")
+        viewModelScope.launch {
+            try {
+                val sessionEntities = sessions.map { input ->
+                    ClassSession(
+                        sectionId = sectionId,
+                        dayOfWeek = input.dayOfWeek,
+                        startTime = input.startTime.trim(),
+                        endTime = input.endTime.trim(),
+                        location = input.location.trim(),
+                        weekType = input.weekType
+                    )
                 }
-                CourseRepository.UpdateSectionResult.DuplicateCode -> {
-                    showError("کد گروه «${sectionCode.trim()}» قبلاً برای همین درس ثبت شده است.")
+                when (
+                    repository.updateSectionDetails(
+                        sectionId = sectionId,
+                        sectionCode = sectionCode,
+                        instructor = instructor,
+                        examDate = examDate,
+                        examStartTime = examStartTime,
+                        examEndTime = examEndTime,
+                        sessions = sessionEntities
+                    )
+                ) {
+                    CourseRepository.UpdateSectionResult.Success -> {
+                        val message = "تغییرات گروه «${sectionCode.trim()}» ذخیره شد."
+                        showInfo(message)
+                        publishCourseFormFeedback(CourseFormKind.EDIT_SECTION, success = true, message = message)
+                    }
+                    CourseRepository.UpdateSectionResult.DuplicateCode ->
+                        fail("کد گروه «${sectionCode.trim()}» قبلاً برای همین درس ثبت شده است.")
+                    CourseRepository.UpdateSectionResult.BlankCode ->
+                        fail("کد گروه نمی‌تواند خالی باشد.")
+                    CourseRepository.UpdateSectionResult.ConflictingSessions ->
+                        fail("جلسات این گروه با هم تداخل دارند؛ بازه‌های ساعتی را اصلاح کنید.")
+                    CourseRepository.UpdateSectionResult.InvalidSessions ->
+                        fail("ساعت یکی از جلسات نامعتبر است؛ فرمت درست 08:00 و شروع قبل از پایان باشد.")
+                    CourseRepository.UpdateSectionResult.NotFound ->
+                        fail("گروه موردنظر یافت نشد؛ ممکن است حذف شده باشد.")
                 }
-                CourseRepository.UpdateSectionResult.BlankCode -> {
-                    showError("کد گروه نمی‌تواند خالی باشد.")
-                }
-                CourseRepository.UpdateSectionResult.ConflictingSessions -> {
-                    showError("جلسات این گروه با هم تداخل دارند؛ بازه‌های ساعتی را اصلاح کنید.")
-                }
-                CourseRepository.UpdateSectionResult.InvalidSessions -> {
-                    showError("ساعت یکی از جلسات نامعتبر است؛ فرمت درست 08:00 و شروع قبل از پایان باشد.")
-                }
-                CourseRepository.UpdateSectionResult.NotFound -> {
-                    showError("گروه موردنظر یافت نشد؛ ممکن است حذف شده باشد.")
-                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("CoursePlannerVM", "DB write failed", e)
+                fail("ذخیره تغییرات گروه ناموفق بود.")
             }
         }
     }
@@ -2358,6 +2549,12 @@ class CoursePlannerViewModel @Inject constructor(
     fun toggleDocumentBookmark(id: Long, current: Boolean) {
         launchDbWrite(onErrorMessage = { "تغییر وضعیت نشان‌گذاری جزوه ناموفق بود." }) {
             repository.toggleDocumentBookmark(id, !current)
+        }
+    }
+
+    fun setDocumentBookmark(id: Long, isBookmarked: Boolean) {
+        launchDbWrite(onErrorMessage = { "تغییر وضعیت نشان‌گذاری جزوه ناموفق بود." }) {
+            repository.toggleDocumentBookmark(id, isBookmarked)
         }
     }
 
@@ -3110,12 +3307,30 @@ class CoursePlannerViewModel @Inject constructor(
         }
     }
 
+    private data class CoursesFilterCore(
+        val query: String,
+        val dept: String?,
+        val sort: CourseSortOrder,
+    )
+
+    private data class CoursesFilterExtra(
+        val units: CourseUnitsFilter,
+        val degree: CourseDegreeFilter,
+        val status: CourseStatusFilter,
+        val group: CourseGroupFilter,
+        val material: CourseMaterialFilter,
+    )
+
     private data class CoursesFilterSlice(
         val searchQuery: String,
         val selectedDept: String?,
         val sortOrder: CourseSortOrder,
         val unitsFilter: CourseUnitsFilter,
         val degreeFilter: CourseDegreeFilter,
+        val statusFilter: CourseStatusFilter,
+        val groupFilter: CourseGroupFilter,
+        val materialFilter: CourseMaterialFilter,
+        val detailsCourseId: Long?,
     )
 
     private data class CoursesExtraFilterSlice(
@@ -3123,12 +3338,33 @@ class CoursePlannerViewModel @Inject constructor(
         val onlyWithSessions: Boolean,
     )
 
+    private data class CoursesCatalogCore(
+        val filtered: List<CourseWithSections>,
+        val active: List<CourseWithSections>,
+        val archived: List<CourseWithSections>,
+    )
+
+    private data class CoursesCatalogDetails(
+        val sectionsByCourse: Map<Long, List<SectionWithDetails>>,
+        val documentCountByCourse: Map<Long, Int>,
+        val documentsByCourse: Map<Long, List<CourseDocument>>,
+        val departmentNames: List<String>,
+    )
+
     private data class CoursesCatalogSlice(
         val filteredCourses: List<CourseWithSections>,
         val coursesWithSections: List<CourseWithSections>,
+        val archivedCoursesWithSections: List<CourseWithSections>,
         val sectionsByCourse: Map<Long, List<SectionWithDetails>>,
         val documentCountByCourse: Map<Long, Int>,
+        val documentsByCourse: Map<Long, List<CourseDocument>>,
         val departmentNames: List<String>,
+    )
+
+    private data class CoursesMetaCore(
+        val catalogOnly: Int,
+        val enrolled: List<SectionWithDetails>,
+        val passed: List<PassedCourse>,
     )
 
     private data class CoursesMetaSlice(
@@ -3136,16 +3372,31 @@ class CoursePlannerViewModel @Inject constructor(
         val enrolledSections: List<SectionWithDetails>,
         val passedCourses: List<PassedCourse>,
         val passedCourseCodes: Set<String>,
+        val attendanceByCourse: Map<Long, AttendanceStats>,
+        val lastArchivedTermByCourse: Map<Long, String>,
     )
 
     private val coursesFilterFlow = combine(
-        searchQuery,
-        selectedDepartment,
-        sortOrder,
-        unitsFilter,
-        degreeFilter,
-    ) { query, department, order, units, degree ->
-        CoursesFilterSlice(query, department, order, units, degree)
+        combine(searchQuery, selectedDepartment, sortOrder) { query, department, order ->
+            CoursesFilterCore(query, department, order)
+        },
+        combine(unitsFilter, degreeFilter, statusFilter, groupFilter, materialFilter) {
+                units, degree, status, group, material ->
+            CoursesFilterExtra(units, degree, status, group, material)
+        },
+        detailsCourseId,
+    ) { core, extra, detailsCourseIdValue ->
+        CoursesFilterSlice(
+            searchQuery = core.query,
+            selectedDept = core.dept,
+            sortOrder = core.sort,
+            unitsFilter = extra.units,
+            degreeFilter = extra.degree,
+            statusFilter = extra.status,
+            groupFilter = extra.group,
+            materialFilter = extra.material,
+            detailsCourseId = detailsCourseIdValue,
+        )
     }
 
     private val coursesExtraFilterFlow = combine(
@@ -3156,22 +3407,42 @@ class CoursePlannerViewModel @Inject constructor(
     }
 
     private val coursesCatalogFlow = combine(
-        filteredCourses,
-        coursesWithSections,
-        sectionsByCourse,
-        documentCountByCourse,
-        departmentNames,
-    ) { filtered, all, sections, docCounts, departments ->
-        CoursesCatalogSlice(filtered, all, sections, docCounts, departments)
+        combine(filteredCourses, coursesWithSections, archivedCoursesWithSections) { filtered, active, archived ->
+            CoursesCatalogCore(filtered, active, archived)
+        },
+        combine(sectionsByCourse, documentCountByCourse, documentsByCourse, departmentNames) {
+                sections, docCounts, docsByCourse, departments ->
+            CoursesCatalogDetails(sections, docCounts, docsByCourse, departments)
+        },
+    ) { core, details ->
+        CoursesCatalogSlice(
+            filteredCourses = core.filtered,
+            coursesWithSections = core.active,
+            archivedCoursesWithSections = core.archived,
+            sectionsByCourse = details.sectionsByCourse,
+            documentCountByCourse = details.documentCountByCourse,
+            documentsByCourse = details.documentsByCourse,
+            departmentNames = details.departmentNames,
+        )
     }
 
     private val coursesMetaFlow = combine(
-        catalogOnlyCourseCount,
-        enrolledSections,
-        passedCourses,
+        combine(catalogOnlyCourseCount, enrolledSections, passedCourses) { catalogOnly, sections, passed ->
+            CoursesMetaCore(catalogOnly, sections, passed)
+        },
         passedCourseCodes,
-    ) { catalogOnly, sections, passed, passedCodes ->
-        CoursesMetaSlice(catalogOnly, sections, passed, passedCodes)
+        combine(attendanceByCourse, lastArchivedTermByCourse) { attendance, lastTerms ->
+            attendance to lastTerms
+        },
+    ) { core, passedCodes, attendanceAndTerms ->
+        CoursesMetaSlice(
+            catalogOnlyCourseCount = core.catalogOnly,
+            enrolledSections = core.enrolled,
+            passedCourses = core.passed,
+            passedCourseCodes = passedCodes,
+            attendanceByCourse = attendanceAndTerms.first,
+            lastArchivedTermByCourse = attendanceAndTerms.second,
+        )
     }
 
     val coursesUiState: StateFlow<CoursesUiState> = combine(
@@ -3179,10 +3450,14 @@ class CoursePlannerViewModel @Inject constructor(
         coursesExtraFilterFlow,
         coursesCatalogFlow,
         coursesMetaFlow,
-    ) { filters, extra, catalog, meta ->
+        _coursesDataLoaded,
+    ) { filters, extra, catalog, meta, loaded ->
         CoursesUiState(
             searchQuery = filters.searchQuery,
             selectedDept = filters.selectedDept,
+            statusFilter = filters.statusFilter,
+            groupFilter = filters.groupFilter,
+            materialFilter = filters.materialFilter,
             sortOrder = filters.sortOrder,
             unitsFilter = filters.unitsFilter,
             degreeFilter = filters.degreeFilter,
@@ -3190,18 +3465,24 @@ class CoursePlannerViewModel @Inject constructor(
             onlyWithSessions = extra.onlyWithSessions,
             filteredCourses = catalog.filteredCourses,
             coursesWithSections = catalog.coursesWithSections,
+            archivedCoursesWithSections = catalog.archivedCoursesWithSections,
             sectionsByCourse = catalog.sectionsByCourse,
+            documentsByCourse = catalog.documentsByCourse,
             documentCountByCourse = catalog.documentCountByCourse,
             departmentNames = catalog.departmentNames,
             catalogOnlyCourseCount = meta.catalogOnlyCourseCount,
             enrolledSections = meta.enrolledSections,
             passedCourses = meta.passedCourses,
             passedCourseCodes = meta.passedCourseCodes,
+            attendanceByCourse = meta.attendanceByCourse,
+            lastArchivedTermByCourse = meta.lastArchivedTermByCourse,
+            detailsCourseId = filters.detailsCourseId,
+            isLoading = !loaded,
         )
     }.stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5000),
-        CoursesUiState(),
+        CoursesUiState(isLoading = true),
     )
 
     fun onCoursesEvent(event: CoursesEvent) {
@@ -3213,6 +3494,9 @@ class CoursePlannerViewModel @Inject constructor(
             is CoursesEvent.SearchQueryChange -> onSearchQueryChange(event.query)
             is CoursesEvent.SetSortOrder -> setSortOrder(event.order)
             is CoursesEvent.SelectDepartment -> onDepartmentSelected(event.department)
+            is CoursesEvent.SetStatusFilter -> setStatusFilter(event.filter)
+            is CoursesEvent.SetGroupFilter -> setGroupFilter(event.filter)
+            is CoursesEvent.SetMaterialFilter -> setMaterialFilter(event.filter)
             is CoursesEvent.SetUnitsFilter -> setUnitsFilter(event.filter)
             is CoursesEvent.SetDegreeFilter -> setDegreeFilter(event.filter)
             is CoursesEvent.SetDayFilter -> setDayFilter(event.dayOfWeek)
@@ -3223,6 +3507,8 @@ class CoursePlannerViewModel @Inject constructor(
                 toggleCourseSelectedForGeneration(event.courseId, event.isSelected)
             is CoursesEvent.ToggleSectionEnrolled ->
                 toggleSectionEnrolled(event.section, event.isEnrolled)
+            is CoursesEvent.ToggleCourseTimetable ->
+                toggleCourseInTimetable(event.courseId, event.inTimetable)
             is CoursesEvent.DeleteSection -> deleteSection(event.sectionId, event.sectionCode)
             is CoursesEvent.AddManualCourse -> addManualCourse(
                 name = event.name,
@@ -3262,6 +3548,25 @@ class CoursePlannerViewModel @Inject constructor(
                 credits = event.credits,
             )
             is CoursesEvent.DeleteCourse -> deleteCourse(event.courseId, event.courseName)
+            is CoursesEvent.ArchiveCourse -> archiveCourse(event.courseId, event.courseName)
+            is CoursesEvent.RestoreCourse -> restoreCourse(event.courseId, event.courseName)
+            is CoursesEvent.OpenCourseDetails -> openCourseDetails(event.courseId)
+            CoursesEvent.CloseCourseDetails -> closeCourseDetails()
+            CoursesEvent.ClearCourseFormFeedback -> clearCourseFormFeedback()
+            is CoursesEvent.AddDocument -> addDocument(
+                courseId = event.courseId,
+                title = event.title,
+                category = event.category,
+                notes = event.notes,
+                fileUri = event.fileUri,
+                fileName = event.fileName,
+                fileSizeBytes = event.fileSizeBytes,
+                isBookmarked = event.isBookmarked,
+            )
+            is CoursesEvent.UpdateDocument -> updateDocument(event.document)
+            is CoursesEvent.DeleteDocument -> deleteDocument(event.documentId)
+            is CoursesEvent.ToggleDocumentBookmark ->
+                setDocumentBookmark(event.documentId, event.isBookmarked)
         }
     }
 

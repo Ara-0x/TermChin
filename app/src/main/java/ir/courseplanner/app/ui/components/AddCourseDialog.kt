@@ -47,14 +47,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import ir.courseplanner.app.data.model.ClassSession
 import ir.courseplanner.app.data.model.WeekType
+import ir.courseplanner.app.data.model.normalizeCode
 import ir.courseplanner.app.engine.SectionSessionValidator
 import ir.courseplanner.app.ui.ManualSessionInput
+import ir.courseplanner.app.ui.presentation.courses.CourseFormFeedback
+import ir.courseplanner.app.ui.presentation.courses.CourseFormKind
 import ir.courseplanner.app.ui.toClassSession
 import ir.courseplanner.app.ui.theme.TermChinDesign
 import ir.courseplanner.app.ui.theme.AuroraSurface
@@ -74,7 +78,10 @@ fun AddCourseDialog(
         examStartTime: String,
         examEndTime: String,
         sessions: List<ManualSessionInput>
-    ) -> Unit
+    ) -> Unit,
+    feedback: CourseFormFeedback? = null,
+    onClearFeedback: () -> Unit = {},
+    existingCourseCodes: Set<String> = emptySet(),
 ) {
     var name by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
@@ -86,6 +93,14 @@ fun AddCourseDialog(
     var examTimeRange by remember { mutableStateOf("") }
 
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    val externalError = feedback
+        ?.takeIf { it.form == CourseFormKind.ADD_COURSE && !it.success }
+        ?.message
+    val visibleError = errorMessage ?: externalError
+    val clearErrors: () -> Unit = {
+        errorMessage = null
+        if (feedback != null) onClearFeedback()
+    }
 
     // List of sessions (supports multiple sessions, e.g. 2 times a week, or alternating weeks)
     val sessions = remember {
@@ -135,13 +150,21 @@ fun AddCourseDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                errorMessage?.let { error ->
+                Text(
+                    text = "فیلدهای ستاره‌دار الزامی‌اند. گروه اول همراه درس ساخته می‌شود و بعداً قابل مدیریت است.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                visibleError?.let { error ->
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(TermChinDesign.ChipShape)
                             .background(MaterialTheme.colorScheme.errorContainer)
                             .padding(8.dp)
+                            .testTag("add_course_error")
+                            .semantics(mergeDescendants = true) {}
                     ) {
                         Text(
                             text = error,
@@ -158,7 +181,7 @@ fun AddCourseDialog(
                 ) {
                     OutlinedTextField(
                         value = name,
-                        onValueChange = { name = it; errorMessage = null },
+                        onValueChange = { name = it; clearErrors() },
                         label = { Text("نام درس *", fontSize = 11.5.sp) },
                         placeholder = { Text("مثال: معماری کامپیوتر") },
                         modifier = Modifier
@@ -170,8 +193,8 @@ fun AddCourseDialog(
 
                     OutlinedTextField(
                         value = code,
-                        onValueChange = { code = it },
-                        label = { Text("کد درس", fontSize = 11.5.sp) },
+                        onValueChange = { code = it; clearErrors() },
+                        label = { Text("کد درس *", fontSize = 11.5.sp) },
                         placeholder = { Text("CE205") },
                         modifier = Modifier
                             .weight(1f)
@@ -189,8 +212,8 @@ fun AddCourseDialog(
                 ) {
                     OutlinedTextField(
                         value = department,
-                        onValueChange = { department = it },
-                        label = { Text("دانشکده", fontSize = 11.5.sp) },
+                        onValueChange = { department = it; clearErrors() },
+                        label = { Text("دانشکده (اختیاری)", fontSize = 11.5.sp) },
                         placeholder = { Text("مهندسی کامپیوتر") },
                         modifier = Modifier.weight(1.4f),
                         singleLine = true,
@@ -237,18 +260,20 @@ fun AddCourseDialog(
                 ) {
                     OutlinedTextField(
                         value = sectionCode,
-                        onValueChange = { sectionCode = it },
-                        label = { Text("شماره گروه", fontSize = 11.5.sp) },
+                        onValueChange = { sectionCode = it; clearErrors() },
+                        label = { Text("شماره گروه *", fontSize = 11.5.sp) },
                         placeholder = { Text("01") },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("input_course_section_code"),
                         singleLine = true,
                         shape = TermChinDesign.ControlShape
                     )
 
                     OutlinedTextField(
                         value = instructor,
-                        onValueChange = { instructor = it },
-                        label = { Text("نام استاد", fontSize = 11.5.sp) },
+                        onValueChange = { instructor = it; clearErrors() },
+                        label = { Text("نام استاد (اختیاری)", fontSize = 11.5.sp) },
                         placeholder = { Text("دکتر صبوری") },
                         modifier = Modifier.weight(1.5f),
                         singleLine = true,
@@ -263,8 +288,8 @@ fun AddCourseDialog(
                 ) {
                     OutlinedTextField(
                         value = examDate,
-                        onValueChange = { examDate = it },
-                        label = { Text("تاریخ امتحان", fontSize = 11.5.sp) },
+                        onValueChange = { examDate = it; clearErrors() },
+                        label = { Text("تاریخ امتحان (اختیاری)", fontSize = 11.5.sp) },
                         placeholder = { Text("1403/10/28") },
                         modifier = Modifier.weight(1f),
                         singleLine = true,
@@ -273,8 +298,8 @@ fun AddCourseDialog(
 
                     OutlinedTextField(
                         value = examTimeRange,
-                        onValueChange = { examTimeRange = it },
-                        label = { Text("ساعت امتحان", fontSize = 11.5.sp) },
+                        onValueChange = { examTimeRange = it; clearErrors() },
+                        label = { Text("ساعت امتحان (اختیاری)", fontSize = 11.5.sp) },
                         placeholder = { Text("09:00 - 12:00") },
                         modifier = Modifier.weight(1f),
                         singleLine = true,
@@ -312,10 +337,12 @@ fun AddCourseDialog(
                         daysList = daysList,
                         canDelete = sessions.size > 1,
                         onUpdate = { updated ->
+                            clearErrors()
                             sessions[index] = updated
                         },
                         onDelete = {
                             if (sessions.size > 1) {
+                                clearErrors()
                                 sessions.removeAt(index)
                             }
                         }
@@ -325,6 +352,7 @@ fun AddCourseDialog(
                 // Button to add another session
                 OutlinedButton(
                     onClick = {
+                        clearErrors()
                         sessions.add(
                             ManualSessionInput(
                                 dayOfWeek = (sessions.lastOrNull()?.dayOfWeek?.plus(2))?.rem(6) ?: 0,
@@ -347,6 +375,7 @@ fun AddCourseDialog(
         confirmButton = {
             Button(
                 onClick = {
+                    clearErrors()
                     if (name.isBlank()) {
                         errorMessage = "نام درس نمی‌تواند خالی باشد."
                         return@Button
@@ -355,6 +384,10 @@ fun AddCourseDialog(
                         // A course code is real domain data (needed to match the
                         // portal / re-import); it is never auto-generated.
                         errorMessage = "کد درس الزامی است؛ لطفاً کد واقعی درس را وارد کنید."
+                        return@Button
+                    }
+                    if (existingCourseCodes.any { normalizeCode(it) == normalizeCode(code) }) {
+                        errorMessage = "کد «${code.trim()}» قبلاً برای درس دیگری ثبت شده است."
                         return@Button
                     }
                     if (sectionCode.isBlank()) {
@@ -517,7 +550,7 @@ private fun SessionCardInput(
                 OutlinedTextField(
                     value = sessionInput.startTime,
                     onValueChange = { onUpdate(sessionInput.copy(startTime = it)) },
-                    label = { Text("شروع (HH:mm)", fontSize = 11.5.sp) },
+                    label = { Text("شروع (HH:mm) *", fontSize = 11.5.sp) },
                     placeholder = { Text("08:00") },
                     modifier = Modifier.weight(1f),
                     singleLine = true,
@@ -527,7 +560,7 @@ private fun SessionCardInput(
                 OutlinedTextField(
                     value = sessionInput.endTime,
                     onValueChange = { onUpdate(sessionInput.copy(endTime = it)) },
-                    label = { Text("پایان (HH:mm)", fontSize = 11.5.sp) },
+                    label = { Text("پایان (HH:mm) *", fontSize = 11.5.sp) },
                     placeholder = { Text("10:00") },
                     modifier = Modifier.weight(1f),
                     singleLine = true,

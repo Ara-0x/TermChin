@@ -30,9 +30,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Clear
@@ -55,15 +58,12 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -104,6 +104,7 @@ import ir.courseplanner.app.ui.theme.CategoryTealDark
 import ir.courseplanner.app.ui.theme.CategoryTealLight
 import ir.courseplanner.app.ui.theme.isDarkTheme
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ir.courseplanner.app.data.model.Course
 import ir.courseplanner.app.data.model.CourseDocument
@@ -851,7 +852,7 @@ private fun docFilterChipColors() = FilterChipDefaults.filterChipColors(
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun AddEditDocumentDialog(
+internal fun AddEditDocumentDialog(
     courses: List<Course>,
     existingDocument: CourseDocument? = null,
     initialCourseId: Long? = null,
@@ -924,17 +925,25 @@ private fun AddEditDocumentDialog(
         }
     }
 
-    Dialog(onDismissRequest = onDismiss) {
+    // Controlled full-width dialog (like the course/section dialogs) with a
+    // scrollable body so small screens and the soft keyboard never clip the
+    // actions. The explicit width also avoids the platform-default-width
+    // measure loop that text fields hit inside dialogs.
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
         AuroraSurface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(horizontal = 16.dp, vertical = 16.dp),
             shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(20.dp)
             ) {
                 Text(
@@ -945,25 +954,35 @@ private fun AddEditDocumentDialog(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // Course selector
-                ExposedDropdownMenuBox(
-                    expanded = courseDropdownExpanded,
-                    onExpandedChange = { courseDropdownExpanded = !courseDropdownExpanded }
-                ) {
+                // Course selector: a read-only field with an overlay trigger and a
+                // plain DropdownMenu. Deliberately avoids ExposedDropdownMenuBox /
+                // menuAnchor, whose anchor measurement loop never settles inside a
+                // dialog under Robolectric (and causes needless remeasures).
+                Box(modifier = Modifier.fillMaxWidth()) {
                     val currentCourse = courses.find { it.id == selectedCourseId }
                     OutlinedTextField(
                         value = currentCourse?.let { "${it.name} (${it.code})" } ?: "انتخاب درس",
                         onValueChange = {},
                         readOnly = true,
                         label = { Text("درس مربوطه") },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = courseDropdownExpanded) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .menuAnchor(MenuAnchorType.PrimaryNotEditable),
+                        trailingIcon = {
+                            Icon(
+                                Icons.Default.ArrowDropDown,
+                                contentDescription = "انتخاب درس",
+                                modifier = Modifier.size(22.dp)
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
                         shape = TermChinDesign.RowShape
                     )
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .clip(TermChinDesign.RowShape)
+                            .clickable(role = Role.DropdownList) { courseDropdownExpanded = true }
+                    )
 
-                    ExposedDropdownMenu(
+                    DropdownMenu(
                         expanded = courseDropdownExpanded,
                         onDismissRequest = { courseDropdownExpanded = false }
                     ) {
@@ -993,7 +1012,9 @@ private fun AddEditDocumentDialog(
                     isError = errorMessage != null,
                     supportingText = errorMessage?.let { { Text(it, color = MaterialTheme.colorScheme.error) } },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("input_document_title"),
                     shape = TermChinDesign.RowShape
                 )
 
@@ -1154,6 +1175,7 @@ private fun AddEditDocumentDialog(
                                 isBookmarked
                             )
                         },
+                        modifier = Modifier.testTag("submit_document_button"),
                         shape = TermChinDesign.RowShape
                     ) {
                         Text(if (existingDocument == null) "ذخیره سند" else "به‌روزرسانی")
@@ -1261,7 +1283,7 @@ private fun NoDocumentsEmptyState(onAddFirst: () -> Unit) {
 }
 
 @Composable
-private fun getCategoryColors(category: DocumentCategory): Pair<Color, Color> {
+internal fun getCategoryColors(category: DocumentCategory): Pair<Color, Color> {
     // Category accents follow the active palette: the light variants stay
     // readable on a white card, the dark variants on a dark surface.
     val accent = if (isDarkTheme()) {
@@ -1286,7 +1308,7 @@ private fun getCategoryColors(category: DocumentCategory): Pair<Color, Color> {
     return accent.copy(alpha = 0.15f) to accent
 }
 
-private fun formatTimestamp(timestamp: Long): String {
+internal fun formatTimestamp(timestamp: Long): String {
     val cal = Calendar.getInstance().apply { timeInMillis = timestamp }
     val epochDay = JalaliDate.daysFromCivil(
         cal.get(Calendar.YEAR),
@@ -1303,7 +1325,7 @@ private fun formatTimestamp(timestamp: Long): String {
     return JalaliDate.toFaDigits("${JalaliDate.format(ymd.year, ymd.month, ymd.day)} - $time")
 }
 
-private fun formatFileSize(bytes: Long): String {
+internal fun formatFileSize(bytes: Long): String {
     if (bytes <= 0) return ""
     val kb = bytes / 1024.0
     val mb = kb / 1024.0
@@ -1314,7 +1336,7 @@ private fun formatFileSize(bytes: Long): String {
     }
 }
 
-private fun openDocumentUri(context: Context, uriString: String) {
+internal fun openDocumentUri(context: Context, uriString: String) {
     try {
         val uri = Uri.parse(uriString)
         val intent = Intent(Intent.ACTION_VIEW).apply {

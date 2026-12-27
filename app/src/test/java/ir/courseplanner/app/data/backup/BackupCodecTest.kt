@@ -326,6 +326,46 @@ class BackupCodecTest {
     }
 
     @Test
+    fun `archive flag round trips and legacy payload without isArchived restores as active`() {
+        val archivedData = sampleData().let { data ->
+            data.copy(
+                courses = data.courses.map { cws ->
+                    cws.copy(
+                        course = cws.course.copy(
+                            isArchived = true,
+                            isSelectedForGeneration = false
+                        )
+                    )
+                }
+            )
+        }
+        val out = ByteArrayOutputStream()
+        BackupCodec.write(
+            output = out,
+            data = archivedData,
+            preferences = samplePreferences(),
+            appVersion = "2.24.0",
+            databaseVersion = APP_DATABASE_VERSION
+        )
+        val result = BackupCodec.read(ByteArrayInputStream(out.toByteArray()))
+        assertTrue("expected success but was $result", result is BackupReadResult.Success)
+        val restoredCourse = (result as BackupReadResult.Success).archive.data.courses.single().course
+        assertTrue(restoredCourse.isArchived)
+        assertFalse(restoredCourse.isSelectedForGeneration)
+
+        // Backups written before database v9 have no isArchived key at all.
+        val legacyData = """
+            {"courses":[{"id":10,"code":"OLD101","name":"درس قدیمی","department":"",
+            "credits":3,"isSelectedForGeneration":false,"degree":null,"sections":[]}]}
+        """.trimIndent()
+        val legacy = BackupCodec.read(ByteArrayInputStream(zipBytes(data = legacyData)))
+        assertTrue("expected success but was $legacy", legacy is BackupReadResult.Success)
+        val legacyCourse = (legacy as BackupReadResult.Success).archive.data.courses.single().course
+        assertEquals("OLD101", legacyCourse.code)
+        assertFalse("pre-v9 backups import as active courses", legacyCourse.isArchived)
+    }
+
+    @Test
     fun `legacy backup without constraints imports empty constraints and schemaVersion 1`() {
         val legacy = zipBytes(
             manifest = """{"format":"termchin-backup","version":1}""",

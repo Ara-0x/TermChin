@@ -4,6 +4,64 @@ Notable changes to TermChin (Course Planner), newest first.
 Versions are written as `versionName (versionCode)` exactly as they appear in
 `app/build.gradle.kts` — the single source of truth also checked by CI.
 
+## [Unreleased] — Courses center redesign: archive, groups, syllabus & dedicated details
+
+«دروس من» becomes a premium academic course management center in the same
+Dark Academic Intelligence visual language as Home, Attendance and Settings,
+without adding a second course system or any mock data. Existing Room tables,
+repositories, attendance/schedule/syllabus links and backups stay compatible.
+
+- **Archive is a first-class state** (additive `Course.isArchived`, Room
+  migration 8→9, schema v9): archiving clears the planner flag and section
+  enrollment but preserves groups, sessions, syllabus documents and attendance
+  history. A dedicated ARCHIVED scope/«دروس پاس‌شده» row lists name/code/units/
+  preserved term with one-tap restore (student explicitly re-adds to timetable/
+  planner) and permanent delete only after an explicit confirmation. Active
+  lists/counts and catalog re-import skip archived rows; catalog clear keeps
+  them; backups serialize `isArchived` (pre-v9 payloads import as active).
+- **Header, search and combinable filters** (`CoursesScreen.kt`,
+  `CourseFilters.kt`): honest summary chips (active courses, registered units,
+  weekly-timetable courses, archived count), prominent Add Course, immediate
+  search over name/code/department/degree/instructor/group code/exam/schedule
+  with digit/Arabic-Persian normalization, collapsible advanced panel (group
+  presence, syllabus presence, units, degree, department, day, sessions-only),
+  scope chips (my courses / all / in timetable / not in timetable / archived),
+  active-filter summary, reset and matching-count labels.
+- **Compact course cards** (`CourseCard.kt`): real-state timetable toggle
+  (enrolls the chosen/first group and never duplicates enrollment), planner
+  switch, closed-by-default expandable groups with add-group action, syllabus
+  chip, one-tap details, and an overflow menu (details, materials, edit, manage
+  groups, add group, archive/restore, delete). Archived cards are read-only
+  with a restore strip and permanent-delete wording.
+- **Dedicated details view** (`CourseDetailsView.kt`): overview badges and
+  toggles, weekly schedule derived from enrolled sessions, group management
+  with conflict check and explicit delete confirmation, syllabus/materials list
+  reusing the real document storage (`AddEditDocumentDialog`/SAF opening) with
+  add/edit-replace/bookmark/confirm-delete and an honest empty state, plus an
+  attendance summary that links to the Attendance screen instead of duplicating
+  it. Archived details are read-only.
+- **In-place edit isolation and validated forms**: editing a course/group keeps
+  its id, enrollment, documents and attendance; normalized duplicate codes are
+  rejected both inline and in the repository (`normalizeCode` now ignores
+  spaces and Persian/Arabic digits). `CourseFormFeedback` closes a dialog only
+  after matching success and shows repository failures inline while preserving
+  user input; `AddEditDocumentDialog` uses a controlled full-width scrollable
+  dialog for small screens.
+- **Responsive & RTL**: `LazyVerticalGrid` uses 1/2/3 columns based on available
+  width (phone/tablet/desktop), scrollable narrow-screen filters, touch-sized
+  controls, merged accessibility semantics on summary/error chips and no
+  horizontal overflow; loading, empty-catalog, no-results, catalog-only and
+  archived-empty states all render explicit actions.
+- **Tests & visual baselines**: new `CourseArchiveAndGroupsTest` (archive/
+  restore/history, enrollment uniqueness, group/course/document integrity,
+  backup round-trip), `CoursesCenterViewModelTest` (Scenarios A–H end-to-end on
+  in-memory Room), `CoursesScreenTest` (header/filters/cards/details/dialogs,
+  responsive 1/2/3-column RTL layout and 320 dp narrow bounds) and extended
+  `CourseFiltersTest` + `BackupCodecTest`; refreshed light/dark Courses design
+  baselines.
+
+Baseline: **74 suites / 580 tests, 0 failures**.
+
 ## [Unreleased] — Settings control center redesign & configurable term length
 
 Settings becomes a responsive personal control center without inventing any

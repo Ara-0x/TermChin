@@ -358,6 +358,7 @@ object BackupCodec {
             cObj.put("credits", course.credits)
             cObj.put("isSelectedForGeneration", course.isSelectedForGeneration)
             putNullable(cObj, "degree", course.degree)
+            cObj.put("isArchived", course.isArchived)
 
             val sectionsArray = JSONArray()
             for (sectionWithSessions in cws.sections) {
@@ -546,7 +547,10 @@ object BackupCodec {
                 department = cObj.optStringOrEmpty("department"),
                 credits = cObj.optInt("credits", 3),
                 isSelectedForGeneration = cObj.optBoolean("isSelectedForGeneration", false),
-                degree = cObj.optNullableString("degree")?.ifBlank { null }
+                degree = cObj.optNullableString("degree")?.ifBlank { null },
+                // Backups written before database v9 had no isArchived field;
+                // every pre-v9 course was active, so false is the safe default.
+                isArchived = cObj.optBoolean("isArchived", false)
             )
 
             val sections = mutableListOf<SectionWithSessions>()
