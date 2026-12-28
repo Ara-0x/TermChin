@@ -71,6 +71,76 @@ class PlannerConstraintsPersistenceTest {
     }
 
     @Test
+    fun `extended constraint fields round trip through Room with unchanged schema`() = runBlocking {
+        val original = PlannerConstraints(
+            blockedSlots = listOf(BlockedSlot(2, "08:00", "10:00")),
+            bannedInstructors = setOf("رضایی"),
+            preferredInstructors = setOf("احمدی"),
+            lockedGroups = mapOf(12L to 34L),
+            maxDaysPerWeek = 4,
+            earliestStartTime = "09:00",
+            latestEndTime = "18:00",
+            unavailableDays = setOf(6),
+            preferredDays = setOf(2),
+            avoidedDays = setOf(0),
+            preferredFreeSlots = listOf(BlockedSlot(3, "10:00", "12:00")),
+            maxClassesPerDay = 2,
+            preferredClassesPerDay = 1,
+            maxDailyCredits = 6,
+            balanceDailyLoad = true,
+            maxGapMinutes = 45,
+            preferConsecutiveClasses = true,
+            preferShorterWaits = true,
+            maxLongGapsPerDay = 0
+        )
+        repository.savePlannerConstraints(original)
+
+        val stored = withTimeoutMs { repository.getPlannerConstraintsOnce() }
+        assertEquals(original.normalized(), stored)
+        assertEquals(mapOf(12L to 34L), stored.lockedGroups)
+        assertEquals("09:00", stored.earliestStartTime)
+        assertEquals("18:00", stored.latestEndTime)
+        assertEquals(setOf(6), stored.unavailableDays)
+        assertEquals(setOf(2), stored.preferredDays)
+        assertEquals(setOf(0), stored.avoidedDays)
+        assertEquals(listOf(BlockedSlot(3, "10:00", "12:00")), stored.preferredFreeSlots)
+        assertEquals(2, stored.maxClassesPerDay)
+        assertEquals(1, stored.preferredClassesPerDay)
+        assertEquals(6, stored.maxDailyCredits)
+        assertTrue(stored.balanceDailyLoad)
+        assertEquals(45, stored.maxGapMinutes)
+        assertTrue(stored.preferConsecutiveClasses)
+        assertTrue(stored.preferShorterWaits)
+        assertEquals(0, stored.maxLongGapsPerDay)
+
+        // The new fields live inside the existing lockedGroups column under
+        // "extra", so the Room schema version stays untouched (v9).
+        val entity = db.plannerConstraintDao().getConstraintsOnce()!!
+        val lockedJson = org.json.JSONObject(entity.lockedGroups)
+        assertTrue(lockedJson.has("extra"))
+        assertEquals(34L, lockedJson.getLong("12"))
+        assertEquals(9, db.openHelper.readableDatabase.version)
+
+        // A row written before the extra fields existed loads defaults for them.
+        db.plannerConstraintDao().upsertConstraints(
+            PlannerConstraintsEntity(
+                blockedSlots = "[]",
+                bannedInstructors = "[]",
+                preferredInstructors = "[]",
+                lockedGroups = "{\"12\":34}",
+                maxDaysPerWeek = 4
+            )
+        )
+        val legacy = withTimeoutMs { repository.getPlannerConstraintsOnce() }
+        assertEquals(PlannerConstraints(lockedGroups = mapOf(12L to 34L), maxDaysPerWeek = 4), legacy)
+        assertNull(legacy.earliestStartTime)
+        assertNull(legacy.latestEndTime)
+        assertTrue(legacy.unavailableDays.isEmpty())
+        assertNull(legacy.maxClassesPerDay)
+        assertNull(legacy.maxGapMinutes)
+    }
+
+    @Test
     fun `saving empty constraints replaces the previous row instead of accumulating`() = runBlocking {
         repository.savePlannerConstraints(
             PlannerConstraints(

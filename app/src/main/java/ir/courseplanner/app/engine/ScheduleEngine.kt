@@ -13,6 +13,15 @@ enum class OptimizationPreference(val titleFa: String, val descriptionFa: String
     NO_EARLY_MORNING("شروع دیرتر (بدون ۸ صبح)", "اولویت با برنامه‌هایی که کلاس ۸ صبح ندارند")
 }
 
+/** One weekday's real load: used by the comparison cards and explanations. */
+data class DayLoad(
+    val dayOfWeek: Int,
+    val sessionCount: Int,
+    val classMinutes: Int,
+    val credits: Int,
+    val gapMinutes: Int = 0
+)
+
 data class ScoredSchedule(
     val schedule: List<SectionWithDetails>,
     /** Final user-facing score: [rawScore] clamped into 0..100 (never faked). */
@@ -50,7 +59,20 @@ data class ScoredSchedule(
      */
     val weeklyActiveDays: Double = activeDaysCount.toDouble(),
     /** SCORING metric: weekly-average number of early sessions (biweekly = 0.5). */
-    val weeklyEarlyMorningCount: Double = earlyMorningClassCount.toDouble()
+    val weeklyEarlyMorningCount: Double = earlyMorningClassCount.toDouble(),
+    /** Earliest session start (minutes from midnight), or null for an empty schedule. */
+    val earliestStartMinutes: Int? = null,
+    /** Latest session end (minutes from midnight), or null for an empty schedule. */
+    val latestEndMinutes: Int? = null,
+    /** Real per-weekday distribution sorted by weekday (only days with classes). */
+    val dailyLoads: List<DayLoad> = emptyList(),
+    /** Soft preferences this valid schedule had to trade off (empty when all met). */
+    val softViolations: List<SoftViolation> = emptyList(),
+    /**
+     * Data-derived labels computed across the returned result set, e.g.
+     * «کمترین گپ»، «کمترین روزها»، «شروع دیرتر»، «بهترین توازن کلی».
+     */
+    val highlights: List<String> = emptyList()
 )
 
 /** One explainable line of the quality score. [delta] is negative for deductions. */
@@ -71,6 +93,23 @@ data class GeneratorCourse(
         get() = courseId.takeIf { it > 0L } ?: sections.firstOrNull()?.course?.id ?: 0L
 }
 
+/** Pairwise impossibility: every group of A clashes with every group of B. */
+data class ScheduleConflictDiagnosis(
+    val courseA: String,
+    val courseB: String,
+    val detailFa: String
+)
+
+/** Structured explanation for a zero-valid-schedule search. */
+data class ScheduleDiagnosis(
+    /** Pairs of selected courses whose every group pair overlaps. */
+    val impossiblePairs: List<ScheduleConflictDiagnosis> = emptyList(),
+    /** Human-readable description of hard caps that pruned the search. */
+    val activeHardLimits: List<String> = emptyList(),
+    /** Concrete relaxations the student can try, most specific first. */
+    val suggestions: List<String> = emptyList()
+)
+
 /** Full outcome of a generation run — never silently drops a course. */
 data class ScheduleSearchResult(
     /** Top-K schedules, best first. */
@@ -82,7 +121,11 @@ data class ScheduleSearchResult(
     /** Selected courses that had zero usable sections and were reported, not dropped. */
     val skippedCourses: List<String>,
     /** Structured explanation for courses emptied by hard constraints. */
-    val constraintRemovals: List<CourseConstraintRemoval> = emptyList()
+    val constraintRemovals: List<CourseConstraintRemoval> = emptyList(),
+    /** True when the search was cancelled by the caller (no result was stored). */
+    val cancelled: Boolean = false,
+    /** Populated when the search produced zero valid schedules. */
+    val diagnosis: ScheduleDiagnosis? = null
 ) {
     /**
      * True only when EVERY selected course got a usable section.
@@ -272,11 +315,19 @@ object ScheduleEngine {
         courses: List<GeneratorCourse>,
         constraints: PlannerConstraints
     ): CandidateFilterResult {
-        val normalizedBanned = constraints.bannedInstructors
+        val effective = constraints.normalized()
+        val normalizedBanned = effective.bannedInstructors
             .map(::normalizeInstructorName)
             .filter { it.isNotBlank() }
             .toSet()
-        val parsedBlocked = constraints.blockedSlots.filter { it.isValid }
+        val parsedBlocked = effective.blockedSlots.filter { it.isValid }
+        val earliestStart = effective.earliestStartMinutes
+        val latestEnd = effective.latestEndMinutes
+        val unavailableDays = effective.unavailableDays
+        val maxClassesPerDay = effective.maxClassesPerDay
+        val maxDailyCredits = effective.maxDailyCredits
+        val hasStaticTimeFilters = earliestStart != null || latestEnd != null ||
+            unavailableDays.isNotEmpty() || maxClassesPerDay != null || maxDailyCredits != null
         val removals = mutableListOf<CourseConstraintRemoval>()
         val filteredCourses = mutableListOf<GeneratorCourse>()
 
@@ -286,8 +337,8 @@ object ScheduleEngine {
                 continue
             }
             val resolvedId = course.resolvedCourseId
-            val lockedGroupId = constraints.lockedGroups[resolvedId]
-            if (normalizedBanned.isEmpty() && parsedBlocked.isEmpty() && lockedGroupId == null) {
+            val lockedGroupId = effective.lockedGroups[resolvedId]
+            if (normalizedBanned.isEmpty() && parsedBlocked.isEmpty() && lockedGroupId == null && !hasStaticTimeFilters) {
                 filteredCourses.add(course)
                 continue
             }
@@ -305,6 +356,27 @@ object ScheduleEngine {
                 }
                 if (parsedBlocked.any { slot -> sectionMatchesBlockedSlot(section, slot) }) {
                     reasons.add(PlannerConstraintType.BLOCKED_SLOT)
+                }
+                if (earliestStart != null && section.sessions.any { it.startMinutes < earliestStart }) {
+                    reasons.add(PlannerConstraintType.EARLIEST_START)
+                }
+                if (latestEnd != null && section.sessions.any { it.endMinutes > latestEnd }) {
+                    reasons.add(PlannerConstraintType.LATEST_END)
+                }
+                if (unavailableDays.isNotEmpty() && section.sessions.any { it.dayOfWeek in unavailableDays }) {
+                    reasons.add(PlannerConstraintType.UNAVAILABLE_DAY)
+                }
+                if (maxClassesPerDay != null) {
+                    val busiestDay = section.sessions.groupingBy { it.dayOfWeek }.eachCount().values.maxOrNull() ?: 0
+                    if (busiestDay > maxClassesPerDay) {
+                        reasons.add(PlannerConstraintType.MAX_CLASSES_PER_DAY)
+                    }
+                }
+                if (maxDailyCredits != null &&
+                    section.sessions.isNotEmpty() &&
+                    section.course.credits > maxDailyCredits
+                ) {
+                    reasons.add(PlannerConstraintType.MAX_DAILY_CREDITS)
                 }
                 if (reasons.isEmpty()) {
                     kept.add(section)
@@ -363,9 +435,12 @@ object ScheduleEngine {
         preference: OptimizationPreference = OptimizationPreference.BALANCED,
         topK: Int = 12,
         maxLeaves: Int = 200_000,
-        constraints: PlannerConstraints = PlannerConstraints()
+        constraints: PlannerConstraints = PlannerConstraints(),
+        onProgress: ((visitedNodes: Int, validCombinations: Int) -> Unit)? = null,
+        shouldCancel: () -> Boolean = { false }
     ): ScheduleSearchResult {
-        val filtered = filterCandidates(courses, constraints)
+        val effective = constraints.normalized()
+        val filtered = filterCandidates(courses, effective)
         val candidates = filtered.courses
         val skipped = candidates.filter { it.sections.isEmpty() }.map { it.courseName }
         val ordered = candidates.filter { it.sections.isNotEmpty() }.sortedBy { it.sections.size }
@@ -375,17 +450,25 @@ object ScheduleEngine {
                 0,
                 false,
                 skipped,
-                constraintRemovals = filtered.removals
+                constraintRemovals = filtered.removals,
+                diagnosis = diagnoseFailure(ordered, effective, filtered.removals, skipped)
             )
         }
 
         val top = mutableListOf<ScoredSchedule>()
         var totalValid = 0
         var leaves = 0
+        var visitedNodes = 0
         var truncated = false
+        var cancelled = false
         val current = mutableListOf<SectionWithDetails>()
-        val maxDays = constraints.maxDaysPerWeek
+        val maxDays = effective.maxDaysPerWeek
+        val maxClassesPerDay = effective.maxClassesPerDay
+        val maxDailyCredits = effective.maxDailyCredits
+        val trackDayLoad = maxClassesPerDay != null || maxDailyCredits != null
         val usedDayCounts = mutableMapOf<Int, Int>()
+        val usedDaySessionCounts = mutableMapOf<Int, Int>()
+        val usedDayCredits = mutableMapOf<Int, Int>()
         var usedDayKinds = 0
 
         fun insertCandidate(scored: ScoredSchedule) {
@@ -400,7 +483,15 @@ object ScheduleEngine {
         }
 
         fun backtrack(courseIndex: Int) {
-            if (truncated) return
+            if (truncated || cancelled) return
+            visitedNodes++
+            if (shouldCancel()) {
+                cancelled = true
+                return
+            }
+            if (onProgress != null && visitedNodes % PROGRESS_CALLBACK_STRIDE == 0) {
+                onProgress(visitedNodes, totalValid)
+            }
             if (courseIndex == ordered.size) {
                 leaves++
                 if (leaves > maxLeaves) {
@@ -408,11 +499,11 @@ object ScheduleEngine {
                     return
                 }
                 totalValid++
-                insertCandidate(evaluateSchedule(current.toList(), preference, constraints))
+                insertCandidate(evaluateSchedule(current.toList(), preference, effective))
                 return
             }
             for (candidate in ordered[courseIndex].sections) {
-                if (truncated) return
+                if (truncated || cancelled) return
                 var hasConflict = false
                 for (placed in current) {
                     if (checkConflict(candidate, placed) != null) {
@@ -420,43 +511,221 @@ object ScheduleEngine {
                         break
                     }
                 }
-                if (!hasConflict) {
-                    val candidateDays = if (maxDays != null) {
-                        candidate.sessions.map { it.dayOfWeek }.toSet()
-                    } else {
-                        emptySet()
-                    }
-                    val newDays = if (maxDays != null) {
-                        candidateDays.filter { (usedDayCounts[it] ?: 0) == 0 }
-                    } else {
-                        emptyList()
-                    }
-                    if (maxDays != null && usedDayKinds + newDays.size > maxDays) {
+                if (hasConflict) continue
+
+                val candidateSessionsPerDay = if (maxClassesPerDay != null) {
+                    candidate.sessions.groupingBy { it.dayOfWeek }.eachCount()
+                } else {
+                    emptyMap()
+                }
+                val candidateDays = if (maxDays != null || trackDayLoad) {
+                    candidate.sessions.map { it.dayOfWeek }.toSet()
+                } else {
+                    emptySet()
+                }
+
+                if (maxClassesPerDay != null) {
+                    if (candidateSessionsPerDay.any { (day, count) ->
+                            (usedDaySessionCounts[day] ?: 0) + count > maxClassesPerDay
+                        }
+                    ) {
                         continue
                     }
-                    current.add(candidate)
+                }
+                if (maxDailyCredits != null) {
+                    if (candidateDays.any { day ->
+                            (usedDayCredits[day] ?: 0) + candidate.course.credits > maxDailyCredits
+                        }
+                    ) {
+                        continue
+                    }
+                }
+                val newDays = if (maxDays != null) {
+                    candidateDays.filter { (usedDayCounts[it] ?: 0) == 0 }
+                } else {
+                    emptyList()
+                }
+                if (maxDays != null && usedDayKinds + newDays.size > maxDays) {
+                    continue
+                }
+
+                current.add(candidate)
+                if (maxDays != null) {
                     for (day in candidateDays) {
                         usedDayCounts[day] = (usedDayCounts[day] ?: 0) + 1
                     }
                     usedDayKinds += newDays.size
-                    backtrack(courseIndex + 1)
-                    current.removeAt(current.size - 1)
+                }
+                if (maxClassesPerDay != null) {
+                    for ((day, count) in candidateSessionsPerDay) {
+                        usedDaySessionCounts[day] = (usedDaySessionCounts[day] ?: 0) + count
+                    }
+                }
+                if (maxDailyCredits != null) {
+                    for (day in candidateDays) {
+                        usedDayCredits[day] = (usedDayCredits[day] ?: 0) + candidate.course.credits
+                    }
+                }
+                backtrack(courseIndex + 1)
+                current.removeAt(current.size - 1)
+                if (maxDays != null) {
                     for (day in candidateDays) {
                         val remaining = (usedDayCounts[day] ?: 1) - 1
                         if (remaining <= 0) usedDayCounts.remove(day) else usedDayCounts[day] = remaining
                     }
                     usedDayKinds -= newDays.size
                 }
+                if (maxClassesPerDay != null) {
+                    for ((day, count) in candidateSessionsPerDay) {
+                        val remaining = (usedDaySessionCounts[day] ?: count) - count
+                        if (remaining <= 0) usedDaySessionCounts.remove(day) else usedDaySessionCounts[day] = remaining
+                    }
+                }
+                if (maxDailyCredits != null) {
+                    for (day in candidateDays) {
+                        val remaining = (usedDayCredits[day] ?: candidate.course.credits) - candidate.course.credits
+                        if (remaining <= 0) usedDayCredits.remove(day) else usedDayCredits[day] = remaining
+                    }
+                }
             }
         }
 
         backtrack(0)
+        if (cancelled) {
+            return ScheduleSearchResult(
+                ranked = emptyList(),
+                totalValid = 0,
+                truncated = false,
+                skippedCourses = skipped,
+                constraintRemovals = filtered.removals,
+                cancelled = true
+            )
+        }
+        val sorted = top.sortedWith(rankingComparator)
         return ScheduleSearchResult(
-            ranked = markBest(top.sortedWith(rankingComparator)),
+            ranked = markBest(annotateHighlights(sorted)),
             totalValid = totalValid,
             truncated = truncated,
             skippedCourses = skipped,
-            constraintRemovals = filtered.removals
+            constraintRemovals = filtered.removals,
+            diagnosis = if (sorted.isEmpty()) diagnoseFailure(ordered, effective, filtered.removals, skipped) else null
+        )
+    }
+
+    /** Progress callback cadence: frequent enough for a live counter, cheap enough for tight loops. */
+    private const val PROGRESS_CALLBACK_STRIDE = 2048
+
+    /** Labels appended to the best schedules of a result set from real metrics. */
+    private fun annotateHighlights(ranked: List<ScoredSchedule>): List<ScoredSchedule> {
+        if (ranked.isEmpty()) return ranked
+        val bestScore = ranked.maxOf { it.score }
+        val minGap = ranked.minOf { it.totalGapMinutes }
+        val minDays = ranked.minOf { it.activeDaysCount }
+        val maxStart = ranked.mapNotNull { it.earliestStartMinutes }.maxOrNull()
+        return ranked.map { scored ->
+            val labels = mutableListOf<String>()
+            if (scored.score == bestScore) labels.add("بهترین توازن کلی")
+            if (scored.totalGapMinutes == minGap) labels.add("کمترین گپ")
+            if (scored.activeDaysCount == minDays) labels.add("کمترین روزها")
+            if (maxStart != null && scored.earliestStartMinutes == maxStart) labels.add("شروع دیرتر")
+            scored.copy(highlights = labels)
+        }
+    }
+
+    private val PERSIAN_DAY_NAMES = arrayOf(
+        "شنبه", "یکشنبه", "دوشنبه", "سه‌شنبه", "چهارشنبه", "پنج‌شنبه", "جمعه"
+    )
+
+    /**
+     * Explains why a search returned zero valid schedules: impossible course
+     * pairs, the hard caps that were active, and concrete relaxations.
+     */
+    private fun diagnoseFailure(
+        ordered: List<GeneratorCourse>,
+        constraints: PlannerConstraints,
+        removals: List<CourseConstraintRemoval>,
+        skipped: List<String>
+    ): ScheduleDiagnosis {
+        val pairs = mutableListOf<ScheduleConflictDiagnosis>()
+        var budget = 5_000
+        val withSections = ordered.filter { it.sections.isNotEmpty() }
+        for (i in withSections.indices) {
+            for (j in i + 1 until withSections.size) {
+                if (budget <= 0) break
+                val a = withSections[i]
+                val b = withSections[j]
+                var allConflict = true
+                var sample: Conflict? = null
+                loop@ for (sa in a.sections) {
+                    for (sb in b.sections) {
+                        if (budget-- <= 0) {
+                            allConflict = false
+                            break@loop
+                        }
+                        val conflict = checkConflict(sa, sb)
+                        if (conflict == null) {
+                            allConflict = false
+                            break@loop
+                        }
+                        if (sample == null) sample = conflict
+                    }
+                }
+                if (allConflict && sample != null) {
+                    pairs.add(ScheduleConflictDiagnosis(a.courseName, b.courseName, sample.descriptionFa))
+                }
+            }
+        }
+
+        val activeLimits = mutableListOf<String>()
+        constraints.maxDaysPerWeek?.let { activeLimits.add("حداکثر $it روز حضور در هفته") }
+        constraints.maxClassesPerDay?.let { activeLimits.add("حداکثر $it کلاس در هر روز") }
+        constraints.maxDailyCredits?.let { activeLimits.add("حداکثر $it واحد در هر روز") }
+        constraints.earliestStartTime?.let { activeLimits.add("شروع کلاس‌ها از $it به بعد") }
+        constraints.latestEndTime?.let { activeLimits.add("پایان کلاس‌ها تا $it") }
+        if (constraints.unavailableDays.isNotEmpty()) {
+            val days = constraints.unavailableDays.sorted()
+                .joinToString("، ") { PERSIAN_DAY_NAMES.getOrElse(it) { it.toString() } }
+            activeLimits.add("عدم حضور در $days")
+        }
+
+        val suggestions = linkedSetOf<String>()
+        val removalTypes = removals.flatMap { it.constraints }.toSet()
+        if (PlannerConstraintType.BLOCKED_SLOT in removalTypes) {
+            suggestions.add("بازه‌های مسدود را کوتاه‌تر کنید یا حذف کنید تا گروه‌های بیشتری بررسی شوند.")
+        }
+        if (PlannerConstraintType.BANNED_INSTRUCTOR in removalTypes) {
+            suggestions.add("استاد ممنوع را از فهرست حذف کنید.")
+        }
+        if (PlannerConstraintType.LOCKED_GROUP in removalTypes) {
+            suggestions.add("قفل گروه را بردارید یا گروه دیگری را قفل کنید.")
+        }
+        if (PlannerConstraintType.EARLIEST_START in removalTypes || PlannerConstraintType.LATEST_END in removalTypes) {
+            suggestions.add("بازهٔ مجاز شروع و پایان کلاس‌ها را بازتر کنید.")
+        }
+        if (PlannerConstraintType.UNAVAILABLE_DAY in removalTypes) {
+            suggestions.add("روزهای غیرقابل حضور را کمتر کنید.")
+        }
+        if (PlannerConstraintType.MAX_CLASSES_PER_DAY in removalTypes || constraints.maxClassesPerDay != null) {
+            suggestions.add("سقف تعداد کلاس در هر روز را افزایش دهید.")
+        }
+        if (PlannerConstraintType.MAX_DAILY_CREDITS in removalTypes || constraints.maxDailyCredits != null) {
+            suggestions.add("سقف واحد در هر روز را افزایش دهید.")
+        }
+        if (constraints.maxDaysPerWeek != null) {
+            suggestions.add("سقف روزهای حضور در هفته را افزایش دهید.")
+        }
+        for (pair in pairs) {
+            suggestions.add(
+                "برای «${pair.courseA}» و «${pair.courseB}» گروه دیگری انتخاب کنید یا یکی را از برنامه‌ساز خارج کنید؛ همهٔ گروه‌های فعلی این دو درس با هم تداخل دارند."
+            )
+        }
+        if (suggestions.isEmpty() && skipped.isEmpty()) {
+            suggestions.add("گروه‌های بیشتری برای دروس اضافه کنید یا درس‌های دارای تداخل کامل را از برنامه‌ساز خارج کنید.")
+        }
+        return ScheduleDiagnosis(
+            impossiblePairs = pairs,
+            activeHardLimits = activeLimits,
+            suggestions = suggestions.toList()
         )
     }
 
@@ -605,11 +874,13 @@ object ScheduleEngine {
         }
     }
 
-    /** Weekly-average number of 08:00 sessions (biweekly early session = 0.5). */
-    fun weeklyEarlyMorningCount(sections: List<SectionWithDetails>): Double =
-        sections.flatMap { it.sessions }
-            .filter { it.startMinutes <= EARLY_MORNING_CUTOFF_MINUTES }
-            .sumOf { if (it.weekType == WeekType.EVERY_WEEK) 1.0 else 0.5 }
+    /** Weekly-average number of early sessions (biweekly early session = 0.5). */
+    fun weeklyEarlyMorningCount(
+        sections: List<SectionWithDetails>,
+        cutoffMinutes: Int = EARLY_MORNING_CUTOFF_MINUTES
+    ): Double = sections.flatMap { it.sessions }
+        .filter { it.startMinutes <= cutoffMinutes }
+        .sumOf { if (it.weekType == WeekType.EVERY_WEEK) 1.0 else 0.5 }
 
     /** 08:00 is the first slot of the university timetable (2-hour slots). */
     private const val EARLY_MORNING_CUTOFF_MINUTES = 8 * 60
@@ -651,12 +922,18 @@ object ScheduleEngine {
         preference: OptimizationPreference = OptimizationPreference.BALANCED,
         constraints: PlannerConstraints = PlannerConstraints()
     ): ScoredSchedule {
+        val effective = constraints.normalized()
         val allSessions = schedule.flatMap { it.sessions }
         val activeDays = allSessions.map { it.dayOfWeek }.toSet().size
         val totalGaps = calculateTotalGaps(schedule)
-        val earlyMorningCount = allSessions.count { it.startMinutes <= EARLY_MORNING_CUTOFF_MINUTES }
+        // Configurable earliest start: the "no early morning" strategy avoids
+        // sessions up to the user's configured start (never earlier than 08:00).
+        val earlyCutoff = effective.earliestStartMinutes
+            ?.coerceAtLeast(EARLY_MORNING_CUTOFF_MINUTES)
+            ?: EARLY_MORNING_CUTOFF_MINUTES
+        val earlyMorningCount = allSessions.count { it.startMinutes <= earlyCutoff }
         val weeklyDays = weeklyActiveDays(schedule)
-        val weeklyEarly = weeklyEarlyMorningCount(schedule)
+        val weeklyEarly = weeklyEarlyMorningCount(schedule, earlyCutoff)
 
         val totalMinutes = averageWeeklyMinutes(schedule)
 
@@ -671,7 +948,7 @@ object ScheduleEngine {
         // comment used to say "5" while the code used 6; the constant is now the
         // only source of truth and matches the behaviour v2.x shipped).
         val dayDeduction = maxOf(0.0, weeklyDays - FREE_ACTIVE_DAYS) * DAY_DEDUCTION_PER_EXTRA_DAY
-        // Early-morning penalty (4 points per weekly-average 08:00 session).
+        // Early-morning penalty (4 points per weekly-average early session).
         val earlyDeduction = weeklyEarly * EARLY_MORNING_DEDUCTION_PER_SESSION
 
 
@@ -713,17 +990,17 @@ object ScheduleEngine {
             )
         }
         if (earlyDelta != 0) {
-            breakdown.add(
-                ScoreComponent(
-                    "کلاس صبح زود در هفته (${formatWeekly(weeklyEarly)} جلسه)",
-                    earlyDelta
-                )
-            )
+            val earlyLabel = if (earlyCutoff == EARLY_MORNING_CUTOFF_MINUTES) {
+                "کلاس صبح زود در هفته (${formatWeekly(weeklyEarly)} جلسه)"
+            } else {
+                "کلاس پیش از ${formatTime(earlyCutoff)} در هفته (${formatWeekly(weeklyEarly)} جلسه)"
+            }
+            breakdown.add(ScoreComponent(earlyLabel, earlyDelta))
         }
 
         // Soft constraint: preferred instructors add a bonus per selected group,
         // recorded as its own breakdown row so peak scores can still clamp to 100.
-        val normalizedPreferred = constraints.preferredInstructors
+        val normalizedPreferred = effective.preferredInstructors
             .map(::normalizeInstructorName)
             .filter { it.isNotBlank() }
             .toSet()
@@ -742,7 +1019,236 @@ object ScheduleEngine {
             )
         }
 
-        val rawScore = 100.0 + gapDelta + dayDelta + earlyDelta + preferredBonusDelta
+        // ---- New soft preferences (only active when the student sets them) ----
+        // They never remove a candidate; they shift the score and are explained
+        // as explicit trade-off rows/violations when they cannot be met.
+        val softViolations = mutableListOf<SoftViolation>()
+        if (normalizedPreferred.isNotEmpty() && preferredGroupCount == 0) {
+            softViolations.add(
+                SoftViolation(
+                    SoftPreferenceKind.PREFERRED_INSTRUCTOR,
+                    "هیچ‌کدام از گروه‌های انتخابی با استاد ترجیحی نیست."
+                )
+            )
+        }
+        val softGapFactor: Double
+        val softDayFactor: Double
+        when (preference) {
+            OptimizationPreference.BALANCED -> {
+                softGapFactor = 1.0
+                softDayFactor = 1.0
+            }
+            OptimizationPreference.MIN_GAPS -> {
+                softGapFactor = 1.6
+                softDayFactor = 0.5
+            }
+            OptimizationPreference.MIN_DAYS -> {
+                softGapFactor = 0.6
+                softDayFactor = 1.6
+            }
+            OptimizationPreference.NO_EARLY_MORNING -> {
+                softGapFactor = 0.8
+                softDayFactor = 0.8
+            }
+        }
+        val extraRows = mutableListOf<ScoreComponent>()
+        val sessionsByDay = allSessions.groupBy { it.dayOfWeek }
+
+        fun dayNames(days: Set<Int>): String =
+            days.sorted().joinToString("، ") { PERSIAN_DAY_NAMES.getOrElse(it) { it.toString() } }
+
+        if (effective.preferredDays.isNotEmpty()) {
+            val preferredDayCount = schedule.count { sec ->
+                sec.sessions.any { it.dayOfWeek in effective.preferredDays }
+            }
+            if (preferredDayCount > 0) {
+                val delta = (preferredDayCount * 3 * softDayFactor).toInt()
+                if (delta != 0) {
+                    extraRows.add(ScoreComponent("پاداش روز ترجیحی ($preferredDayCount گروه)", delta))
+                }
+            } else {
+                softViolations.add(
+                    SoftViolation(
+                        SoftPreferenceKind.PREFERRED_DAY,
+                        "هیچ کلاسی در روزهای ترجیحی (${dayNames(effective.preferredDays)}) قرار نگرفت."
+                    )
+                )
+            }
+        }
+        if (effective.avoidedDays.isNotEmpty()) {
+            val avoidedGroups = schedule.count { sec ->
+                sec.sessions.any { it.dayOfWeek in effective.avoidedDays }
+            }
+            if (avoidedGroups > 0) {
+                val delta = -(avoidedGroups * 4 * softDayFactor).toInt()
+                if (delta != 0) {
+                    extraRows.add(ScoreComponent("حضور در روز نامطلوب ($avoidedGroups گروه)", delta))
+                }
+                softViolations.add(
+                    SoftViolation(
+                        SoftPreferenceKind.AVOIDED_DAY,
+                        "$avoidedGroups گروه در روزهای نامطلوب (${dayNames(effective.avoidedDays)}) قرار دارد."
+                    )
+                )
+            }
+        }
+        if (effective.preferredFreeSlots.isNotEmpty()) {
+            val overlappingSessions = allSessions.count { session ->
+                effective.preferredFreeSlots.any { slot ->
+                    val slotStart = slot.startMinutes ?: return@any false
+                    val slotEnd = slot.endMinutes ?: return@any false
+                    session.dayOfWeek == slot.dayOfWeek &&
+                        timesOverlap(session.startMinutes, session.endMinutes, slotStart, slotEnd)
+                }
+            }
+            if (overlappingSessions > 0) {
+                val delta = -(overlappingSessions * 4 * softGapFactor).toInt()
+                if (delta != 0) {
+                    extraRows.add(
+                        ScoreComponent("تداخل با زمان آزاد ترجیحی ($overlappingSessions جلسه)", delta)
+                    )
+                }
+                softViolations.add(
+                    SoftViolation(
+                        SoftPreferenceKind.PREFERRED_FREE_TIME,
+                        "$overlappingSessions جلسه با زمان آزاد ترجیحی تداخل دارد."
+                    )
+                )
+            }
+        }
+        val preferredPerDay = effective.preferredClassesPerDay
+        if (preferredPerDay != null) {
+            val excess = sessionsByDay.values.sumOf { maxOf(0, it.size - preferredPerDay) }
+            if (excess > 0) {
+                val delta = -(excess * 3 * softDayFactor).toInt()
+                if (delta != 0) {
+                    extraRows.add(
+                        ScoreComponent("بیش از حد ترجیحی کلاس در روز ($excess جلسه)", delta)
+                    )
+                }
+                softViolations.add(
+                    SoftViolation(
+                        SoftPreferenceKind.PREFERRED_CLASSES_PER_DAY,
+                        "در $excess جلسه بیش از حد ترجیحی ($preferredPerDay کلاس در روز) کلاس وجود دارد."
+                    )
+                )
+            }
+        }
+        if (effective.balanceDailyLoad) {
+            val counts = sessionsByDay.values.map { it.size }
+            val spread = if (counts.size >= 2) {
+                (counts.maxOrNull() ?: 0) - (counts.minOrNull() ?: 0)
+            } else {
+                0
+            }
+            if (spread > 0) {
+                val delta = -(spread * 2 * softDayFactor).toInt()
+                if (delta != 0) {
+                    extraRows.add(ScoreComponent("عدم توازن بار روزانه (اختلاف $spread جلسه)", delta))
+                }
+                softViolations.add(
+                    SoftViolation(
+                        SoftPreferenceKind.BALANCED_LOAD,
+                        "اختلاف تعداد کلاس بین روزهای فعال $spread جلسه است."
+                    )
+                )
+            }
+        }
+        val maxGapTarget = effective.maxGapMinutes
+        if (maxGapTarget != null && totalGaps > maxGapTarget) {
+            val excess = totalGaps - maxGapTarget
+            val blocks = kotlin.math.ceil(excess / 30.0).toInt()
+            val delta = -(blocks * 3 * softGapFactor).toInt()
+            if (delta != 0) {
+                extraRows.add(ScoreComponent("گپ بیش از سقف دلخواه ($totalGaps دقیقه)", delta))
+            }
+            softViolations.add(
+                SoftViolation(
+                    SoftPreferenceKind.MAX_GAP,
+                    "گپ هفتگی $totalGaps دقیقه است و از سقف دلخواه $maxGapTarget دقیقه بیشتر است."
+                )
+            )
+        }
+        // Gap predicates are evaluated per real academic week (odd/even lists
+        // separately) so a biweekly session is never paired with a session that
+        // only meets in the other parity. Per day the worst parity is reported.
+        fun countGapsAcrossWeeks(
+            daySessions: List<ClassSession>,
+            predicate: (gapMinutes: Int) -> Boolean
+        ): Int {
+            fun countIn(list: List<ClassSession>): Int =
+                list.sortedBy { it.startMinutes }
+                    .zipWithNext()
+                    .count { (a, b) ->
+                        val gap = b.startMinutes - a.endMinutes
+                        gap > 0 && predicate(gap)
+                    }
+            if (daySessions.none { it.weekType != WeekType.EVERY_WEEK }) return countIn(daySessions)
+            val even = daySessions.filter {
+                it.weekType == WeekType.EVERY_WEEK || it.weekType == WeekType.EVEN_WEEKS
+            }
+            val odd = daySessions.filter {
+                it.weekType == WeekType.EVERY_WEEK || it.weekType == WeekType.ODD_WEEKS
+            }
+            return maxOf(countIn(even), countIn(odd))
+        }
+        if (effective.preferConsecutiveClasses) {
+            val breaks = sessionsByDay.values.sumOf { daySessions ->
+                countGapsAcrossWeeks(daySessions) { it > 0 }
+            }
+            if (breaks > 0) {
+                val delta = -(breaks * 3 * softGapFactor).toInt()
+                if (delta != 0) {
+                    extraRows.add(ScoreComponent("کلاس‌های غیرپیوسته ($breaks وقفه)", delta))
+                }
+                softViolations.add(
+                    SoftViolation(
+                        SoftPreferenceKind.CONSECUTIVE_CLASSES,
+                        "$breaks وقفه بین کلاس‌های یک روز وجود دارد."
+                    )
+                )
+            }
+        }
+        if (effective.preferShorterWaits) {
+            val longWaits = sessionsByDay.values.sumOf { daySessions ->
+                countGapsAcrossWeeks(daySessions) { it > 45 }
+            }
+            if (longWaits > 0) {
+                val delta = -(longWaits * 2 * softGapFactor).toInt()
+                if (delta != 0) {
+                    extraRows.add(ScoreComponent("انتظار طولانی‌تر از ۴۵ دقیقه ($longWaits مورد)", delta))
+                }
+                softViolations.add(
+                    SoftViolation(
+                        SoftPreferenceKind.SHORTER_WAITS,
+                        "$longWaits انتظار طولانی‌تر از ۴۵ دقیقه وجود دارد."
+                    )
+                )
+            }
+        }
+        val longGapAllowance = effective.maxLongGapsPerDay
+        if (longGapAllowance != null) {
+            val excessLongGaps = sessionsByDay.values.sumOf { daySessions ->
+                val longGaps = countGapsAcrossWeeks(daySessions) { it >= 60 }
+                maxOf(0, longGaps - longGapAllowance)
+            }
+            if (excessLongGaps > 0) {
+                val delta = -(excessLongGaps * 3 * softGapFactor).toInt()
+                if (delta != 0) {
+                    extraRows.add(ScoreComponent("گپ بلند بیش از سهم روزانه ($excessLongGaps مورد)", delta))
+                }
+                softViolations.add(
+                    SoftViolation(
+                        SoftPreferenceKind.LONG_GAPS_PER_DAY,
+                        "$excessLongGaps گپ بلند بیش از سهم مجاز روزانه وجود دارد."
+                    )
+                )
+            }
+        }
+        breakdown.addAll(extraRows)
+        val extraDeltaSum = extraRows.sumOf { it.delta }
+
+        val rawScore = 100.0 + gapDelta + dayDelta + earlyDelta + preferredBonusDelta + extraDeltaSum
         val rawScoreInt = rawScore.toInt()
         // Honest clamp: a terrible schedule scores 0, a perfect one 100. The
         // difference is recorded as its own row so the breakdown always adds up
@@ -766,7 +1272,13 @@ object ScheduleEngine {
         }
 
         if (earlyMorningCount == 0) {
-            tags.add("بدون کلاس صبح زود (۸ صبح)")
+            tags.add(
+                if (earlyCutoff == EARLY_MORNING_CUTOFF_MINUTES) {
+                    "بدون کلاس صبح زود (۸ صبح)"
+                } else {
+                    "بدون کلاس زودهنگام (شروع بعد از ${formatTime(earlyCutoff)})"
+                }
+            )
         }
 
         return ScoredSchedule(
@@ -780,8 +1292,46 @@ object ScheduleEngine {
             breakdown = breakdown.toList(),
             rawScore = rawScoreInt,
             weeklyActiveDays = weeklyDays,
-            weeklyEarlyMorningCount = weeklyEarly
+            weeklyEarlyMorningCount = weeklyEarly,
+            earliestStartMinutes = allSessions.minOfOrNull { it.startMinutes },
+            latestEndMinutes = allSessions.maxOfOrNull { it.endMinutes },
+            dailyLoads = buildDailyLoads(schedule),
+            softViolations = softViolations
         )
+    }
+
+    /** Formats minutes-from-midnight as a canonical 24h "HH:mm" string. */
+    fun formatTime(minutes: Int): String =
+        String.format(java.util.Locale.ROOT, "%02d:%02d", minutes / 60, minutes % 60)
+
+    /** Real per-day load, sorted by weekday (only weekdays that have sessions). */
+    private fun buildDailyLoads(schedule: List<SectionWithDetails>): List<DayLoad> {
+        val sessionsByDay = schedule.flatMap { it.sessions }.groupBy { it.dayOfWeek }
+        return sessionsByDay.keys.sorted().map { day ->
+            val daySessions = sessionsByDay.getValue(day)
+            val credits = schedule
+                .filter { sec -> sec.sessions.any { it.dayOfWeek == day } }
+                .distinctBy { it.course.id }
+                .sumOf { it.course.credits }
+            val gap = if (daySessions.none { it.weekType != WeekType.EVERY_WEEK }) {
+                gapOf(daySessions)
+            } else {
+                val evenSet = daySessions.filter {
+                    it.weekType == WeekType.EVERY_WEEK || it.weekType == WeekType.EVEN_WEEKS
+                }
+                val oddSet = daySessions.filter {
+                    it.weekType == WeekType.EVERY_WEEK || it.weekType == WeekType.ODD_WEEKS
+                }
+                (gapOf(evenSet) + gapOf(oddSet)) / 2
+            }
+            DayLoad(
+                dayOfWeek = day,
+                sessionCount = daySessions.size,
+                classMinutes = daySessions.sumOf { maxOf(0, it.endMinutes - it.startMinutes) },
+                credits = credits,
+                gapMinutes = gap
+            )
+        }
     }
 
     /** "3" / "3.5" — compact weekly-average formatting for the score breakdown. */
@@ -799,7 +1349,150 @@ object ScheduleEngine {
         constraints: PlannerConstraints = PlannerConstraints()
     ): List<ScoredSchedule> {
         val scoredList = schedules.map { evaluateSchedule(it, preference, constraints) }
-        return markBest(scoredList.sortedWith(rankingComparator))
+        return markBest(annotateHighlights(scoredList.sortedWith(rankingComparator)))
+    }
+
+    /**
+     * Checks an arbitrary candidate schedule (e.g. after a manual group change)
+     * against EVERY hard rule: pairwise overlaps, every pre-filter rule, and the
+     * combined per-day / per-week caps. Returns human-readable Persian reasons;
+     * an empty list means the schedule is valid and safe to save.
+     */
+    fun validateSchedule(
+        schedule: List<SectionWithDetails>,
+        constraints: PlannerConstraints = PlannerConstraints()
+    ): List<String> {
+        val effective = constraints.normalized()
+        val violations = mutableListOf<String>()
+
+        // 1) Pairwise overlaps (classes + definite exam clashes).
+        for (i in schedule.indices) {
+            for (j in i + 1 until schedule.size) {
+                val conflict = checkConflict(schedule[i], schedule[j])
+                if (conflict != null) violations.add(conflict.descriptionFa)
+            }
+        }
+
+        // 2) Per-section hard pre-filters (locked group, banned instructor,
+        // blocked slots, start/end window, unavailable days, per-section caps).
+        for (section in schedule) {
+            val filtered = filterCandidates(
+                courses = listOf(
+                    GeneratorCourse(
+                        courseName = section.course.name,
+                        sections = listOf(section),
+                        courseId = section.course.id
+                    )
+                ),
+                constraints = effective
+            )
+            if (filtered.courses.single().sections.isEmpty()) {
+                val reasons = filtered.removals.firstOrNull()?.constraints
+                    ?.joinToString("، ") { it.titleFa }
+                    ?: "محدودیت سخت"
+                violations.add(
+                    "گروه «${section.course.name}» (${section.section.sectionCode}) با محدودیت سخت سازگار نیست: $reasons."
+                )
+            }
+        }
+
+        // 3) Combined hard caps across all placed courses.
+        val sessionsByDay = schedule.flatMap { it.sessions }.groupBy { it.dayOfWeek }
+        effective.maxDaysPerWeek?.let { cap ->
+            if (sessionsByDay.size > cap) {
+                violations.add(
+                    "تعداد روزهای حضور (${sessionsByDay.size} روز) از سقف $cap روز در هفته بیشتر است."
+                )
+            }
+        }
+        effective.maxClassesPerDay?.let { cap ->
+            sessionsByDay.forEach { (day, daySessions) ->
+                if (daySessions.size > cap) {
+                    violations.add(
+                        "روز ${PERSIAN_DAY_NAMES.getOrElse(day) { day.toString() }} ${daySessions.size} جلسه کلاس دارد که از سقف $cap کلاس در روز بیشتر است."
+                    )
+                }
+            }
+        }
+        effective.maxDailyCredits?.let { cap ->
+            val creditsByDay = schedule.flatMap { sec ->
+                sec.sessions.map { it.dayOfWeek }.distinct().map { it to sec }
+            }.groupBy({ it.first }, { it.second })
+                .mapValues { (_, sections) ->
+                    sections.distinctBy { it.course.id }.sumOf { it.course.credits }
+                }
+            creditsByDay.forEach { (day, credits) ->
+                if (credits > cap) {
+                    violations.add(
+                        "روز ${PERSIAN_DAY_NAMES.getOrElse(day) { day.toString() }} مجموع $credits واحد دارد که از سقف $cap واحد در روز بیشتر است."
+                    )
+                }
+            }
+        }
+        return violations
+    }
+
+    /**
+     * Explains a shown option using its ACTUAL properties and its position in
+     * [all]: why it ranked here, what it trades off, and — for the winner — the
+     * concrete differences to the runner-up. Deterministic and user-facing.
+     */
+    fun explainSchedule(
+        scored: ScoredSchedule,
+        preference: OptimizationPreference,
+        all: List<ScoredSchedule>
+    ): List<String> {
+        val lines = mutableListOf<String>()
+        val rank = all.indexOfFirst { it === scored }.let { if (it >= 0) it else all.indexOf(scored) }
+        val position = (if (rank >= 0) rank else 0) + 1
+        val hours = String.format(java.util.Locale.ROOT, "%.1f", scored.totalWeeklyHours).replace('.', '٫')
+        val timeRange = if (scored.earliestStartMinutes != null && scored.latestEndMinutes != null) {
+            " از ${formatTime(scored.earliestStartMinutes)} تا ${formatTime(scored.latestEndMinutes)}"
+        } else ""
+        if (all.size <= 1) {
+            lines.add(
+                "تنها گزینهٔ سازگار با محدودیت‌های سخت با ${scored.activeDaysCount} روز حضور، $hours ساعت کلاس در هفته و ${scored.totalGapMinutes} دقیقه گپ$timeRange."
+            )
+        } else {
+            lines.add(
+                "گزینهٔ $position از ${all.size} با امتیاز ${scored.score} در استراتژی «${preference.titleFa}»: " +
+                    "${scored.activeDaysCount} روز حضور، $hours ساعت کلاس در هفته و ${scored.totalGapMinutes} دقیقه گپ$timeRange."
+            )
+        }
+        val runnerUp = all.getOrNull(1)
+        if (position == 1 && runnerUp != null) {
+            val reasons = mutableListOf<String>()
+            if (scored.totalGapMinutes < runnerUp.totalGapMinutes) {
+                reasons.add("${runnerUp.totalGapMinutes - scored.totalGapMinutes} دقیقه گپ کمتر از گزینهٔ دوم")
+            }
+            if (scored.activeDaysCount < runnerUp.activeDaysCount) {
+                reasons.add("${runnerUp.activeDaysCount - scored.activeDaysCount} روز حضور کمتر")
+            }
+            if (scored.earlyMorningClassCount < runnerUp.earlyMorningClassCount) {
+                reasons.add("${runnerUp.earlyMorningClassCount - scored.earlyMorningClassCount} جلسهٔ زودهنگام کمتر")
+            }
+            val start = scored.earliestStartMinutes
+            val otherStart = runnerUp.earliestStartMinutes
+            if (start != null && otherStart != null && start > otherStart) {
+                reasons.add("شروع دیرتر (${formatTime(start)} در برابر ${formatTime(otherStart)})")
+            }
+            if (scored.score > runnerUp.score && reasons.isEmpty()) {
+                reasons.add("امتیاز ${scored.score} در برابر ${runnerUp.score} گزینهٔ دوم")
+            }
+            if (reasons.isNotEmpty()) {
+                lines.add("دلیل برتری نسبت به گزینهٔ دوم: " + reasons.joinToString("، ") + ".")
+            }
+        }
+        if (scored.highlights.isNotEmpty()) {
+            lines.add("برچسب‌های واقعی این گزینه: " + scored.highlights.joinToString("، ") + ".")
+        }
+        if (scored.softViolations.isNotEmpty()) {
+            lines.add("سازگاری کامل با ترجیحات نرم ممکن نشد و این مصالحه‌ها ثبت شد:")
+            for (violation in scored.softViolations) {
+                lines.add("• ${violation.titleFa}: ${violation.detailFa}")
+            }
+        }
+        return lines
     }
 
     /**

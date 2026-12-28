@@ -80,6 +80,14 @@ class CourseRepository(
     suspend fun getPlannerConstraintsOnce(): PlannerConstraints =
         PlannerConstraintsJson.fromEntity(plannerConstraintDao.getConstraintsOnce())
 
+    /** One-shot snapshot of active (non-archived) courses with their groups. */
+    suspend fun getActiveCoursesWithSectionsOnce(): List<CourseWithSections> =
+        courseDao.getCoursesWithSectionsOnce().filter { !it.course.isArchived }
+
+    /** One-shot snapshot of every section (used for exact generator inputs). */
+    suspend fun getAllSectionsWithDetailsOnce(): List<SectionWithDetails> =
+        sectionDao.getAllSectionsWithDetailsOnce()
+
     suspend fun savePlannerConstraints(constraints: PlannerConstraints) {
         plannerConstraintDao.upsertConstraints(PlannerConstraintsJson.toEntity(constraints))
     }
@@ -481,6 +489,21 @@ class CourseRepository(
         }
     }
 
+    /**
+     * Selects or deselects every ACTIVE course for the schedule generator in one
+     * transaction. Archived courses are never touched (they are never selectable).
+     */
+    suspend fun setAllActiveCoursesSelectedForGeneration(isSelected: Boolean) {
+        db.withTransaction {
+            val active = courseDao.getAllCoursesOnce().filter { !it.isArchived }
+            for (course in active) {
+                if (course.isSelectedForGeneration != isSelected) {
+                    courseDao.setCourseSelectedForGeneration(course.id, isSelected)
+                }
+            }
+        }
+    }
+
     suspend fun setSectionEnrolled(section: SectionWithDetails, isEnrolled: Boolean) {
         db.withTransaction {
             val freshSection = sectionDao.getSectionById(section.section.id)
@@ -535,14 +558,21 @@ class CourseRepository(
      */
     suspend fun applySchedule(sections: List<SectionWithDetails>): ApplyScheduleResult = db.withTransaction {
         if (sections.isEmpty()) return@withTransaction ApplyScheduleResult.Empty
+        val uniqueSections = sections.distinctBy { it.section.id }
         val selected = courseDao.getCoursesSelectedForGenerationOnce()
-        val coveredCourseIds = sections.map { it.course.id }.toSet()
+        val coveredCourseIds = uniqueSections.map { it.course.id }.toSet()
         val missing = selected.filterNot { coveredCourseIds.contains(it.id) }.map { it.name }
         if (missing.isNotEmpty()) {
             return@withTransaction ApplyScheduleResult.Incomplete(missing)
         }
-        sectionDao.clearAllEnrollments()
-        for (sec in sections) {
+        // Replace only the enrollments of the courses covered by this plan.
+        // Unrelated enrolled courses (not part of the generated plan), their
+        // section rows, attendance history and documents are left untouched;
+        // no group/session row is duplicated — only the isEnrolled flag flips.
+        for (courseId in coveredCourseIds) {
+            sectionDao.unenrollAllForCourse(courseId)
+        }
+        for (sec in uniqueSections) {
             sectionDao.setSectionEnrolled(sec.section.id, true)
         }
         ApplyScheduleResult.Success

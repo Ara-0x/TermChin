@@ -26,6 +26,7 @@ import ir.courseplanner.app.engine.BlockedSlot
 import ir.courseplanner.app.engine.PlannerConstraints
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -323,6 +324,72 @@ class BackupCodecTest {
         assertEquals(constraints.normalized(), archive.data.plannerConstraints)
         assertEquals(mapOf(10L to 20L), archive.data.plannerConstraints.lockedGroups)
         assertEquals(setOf("علی رضایی"), archive.data.plannerConstraints.bannedInstructors)
+    }
+
+    @Test
+    fun `backup schema v2 round trips extended planner constraints and old archives default them`() {
+        val constraints = PlannerConstraints(
+            blockedSlots = listOf(BlockedSlot(1, "10:00", "12:00")),
+            maxDaysPerWeek = 5,
+            earliestStartTime = "09:30",
+            latestEndTime = "17:00",
+            unavailableDays = setOf(5),
+            preferredDays = setOf(2),
+            avoidedDays = setOf(0),
+            preferredFreeSlots = listOf(BlockedSlot(3, "12:00", "14:00")),
+            maxClassesPerDay = 3,
+            preferredClassesPerDay = 2,
+            maxDailyCredits = 9,
+            balanceDailyLoad = true,
+            maxGapMinutes = 60,
+            preferConsecutiveClasses = true,
+            preferShorterWaits = true,
+            maxLongGapsPerDay = 1
+        )
+        val out = ByteArrayOutputStream()
+        BackupCodec.write(
+            output = out,
+            data = sampleData().copy(plannerConstraints = constraints),
+            preferences = samplePreferences(),
+            appVersion = "2.25.0",
+            databaseVersion = APP_DATABASE_VERSION
+        )
+        assertEquals(2, BackupCodec.SCHEMA_VERSION)
+        val result = BackupCodec.read(ByteArrayInputStream(out.toByteArray()))
+        assertTrue("expected success but was $result", result is BackupReadResult.Success)
+        val archive = (result as BackupReadResult.Success).archive
+        assertEquals(constraints.normalized(), archive.data.plannerConstraints)
+
+        // A schema v2 archive written before the new keys existed still imports
+        // the legacy fields and defaults the extended ones.
+        val legacyV2 = zipBytes(
+            manifest = """{"format":"termchin-backup","version":1,"schemaVersion":2}""",
+            data = """
+                {"plannerConstraints":{
+                  "blockedSlots":[{"dayOfWeek":0,"startTime":"08:00","endTime":"09:00"}],
+                  "bannedInstructors":["رضایی"],
+                  "preferredInstructors":[],
+                  "lockedGroups":{"10":20},
+                  "maxDaysPerWeek":3
+                }}
+            """.trimIndent()
+        )
+        val legacyResult = BackupCodec.read(ByteArrayInputStream(legacyV2))
+        assertTrue("expected success but was $legacyResult", legacyResult is BackupReadResult.Success)
+        val restored = (legacyResult as BackupReadResult.Success).archive.data.plannerConstraints
+        assertEquals(
+            PlannerConstraints(
+                blockedSlots = listOf(BlockedSlot(0, "08:00", "09:00")),
+                bannedInstructors = setOf("رضایی"),
+                lockedGroups = mapOf(10L to 20L),
+                maxDaysPerWeek = 3
+            ),
+            restored
+        )
+        assertNull(restored.earliestStartTime)
+        assertTrue(restored.unavailableDays.isEmpty())
+        assertFalse(restored.balanceDailyLoad)
+        assertNull(restored.maxGapMinutes)
     }
 
     @Test

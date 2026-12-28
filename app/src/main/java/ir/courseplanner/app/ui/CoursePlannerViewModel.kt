@@ -49,6 +49,7 @@ import ir.courseplanner.app.engine.CourseConstraintRemoval
 import ir.courseplanner.app.engine.CourseSuggestionRanker
 import ir.courseplanner.app.engine.OptimizationPreference
 import ir.courseplanner.app.engine.PlannerConstraints
+import ir.courseplanner.app.engine.ScheduleDiagnosis
 import ir.courseplanner.app.engine.ScheduleEngine
 import ir.courseplanner.app.engine.ScheduleMetrics
 import ir.courseplanner.app.engine.ScoredSchedule
@@ -74,6 +75,7 @@ import ir.courseplanner.app.ui.presentation.passedcourses.PassedCoursesEvent
 import ir.courseplanner.app.ui.presentation.passedcourses.PassedCoursesUiState
 import ir.courseplanner.app.ui.presentation.records.AcademicRecordsEvent
 import ir.courseplanner.app.ui.presentation.records.AcademicRecordsUiState
+import ir.courseplanner.app.ui.presentation.schedule.ScheduleApplyPreview
 import ir.courseplanner.app.ui.presentation.schedule.ScheduleEvent
 import ir.courseplanner.app.ui.presentation.schedule.ScheduleUiState
 import ir.courseplanner.app.ui.presentation.settings.SettingsEvent
@@ -103,6 +105,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -163,7 +166,11 @@ data class GenerationState(
     /** Per-course explanation of which hard constraints removed all groups. */
     val constraintRemovals: List<CourseConstraintRemoval> = emptyList(),
     /** True when the search hit its safety cap (best-so-far is still shown). */
-    val truncated: Boolean = false
+    val truncated: Boolean = false,
+    /** Structured explanation populated when zero valid schedules were found. */
+    val diagnosis: ScheduleDiagnosis? = null,
+    /** Total valid combinations found before the top-K cut (0 when none). */
+    val totalValid: Int = 0
 ) {
     /**
      * True only when the generated result covers EVERY course selected for the
@@ -257,6 +264,18 @@ class CoursePlannerViewModel @Inject constructor(
     private val _plannerConstraints = MutableStateFlow(PlannerConstraints.EMPTY)
     val plannerConstraints: StateFlow<PlannerConstraints> = _plannerConstraints.asStateFlow()
 
+    /** True until the first snapshot of courses arrives from Room. */
+    private val _isScheduleLoading = MutableStateFlow(true)
+
+    /** True while a confirmed schedule is being written to the timetable. */
+    private val _isSavingSchedule = MutableStateFlow(false)
+
+    /** Search nodes visited by the running generator (live progress feedback). */
+    private val _generationProgress = MutableStateFlow(0)
+
+    /** Preview awaiting explicit confirmation; null when no save is pending. */
+    private val _pendingApply = MutableStateFlow<ScheduleApplyPreview?>(null)
+
     /** Rerun requested while a search was already in flight. */
     private var rerunGenerationAfterCurrent = false
 
@@ -267,6 +286,17 @@ class CoursePlannerViewModel @Inject constructor(
      * off the main thread; failures are logged and never crash the UI.
      */
     init {
+        viewModelScope.launch {
+            try {
+                repository.coursesWithSections.first()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // The schedule screen still renders its empty state safely.
+            } finally {
+                _isScheduleLoading.value = false
+            }
+        }
         viewModelScope.launch {
             try {
                 _plannerConstraints.value = repository.getPlannerConstraintsOnce()
@@ -1457,6 +1487,8 @@ class CoursePlannerViewModel @Inject constructor(
         val previous = _plannerConstraints.value
         if (normalized == previous) return
         _plannerConstraints.value = normalized
+        // Any open save preview was built under the old rules and is stale.
+        _pendingApply.value = null
         rerunScheduleGeneratorIfGenerated()
         viewModelScope.launch {
             try {
@@ -1554,6 +1586,160 @@ class CoursePlannerViewModel @Inject constructor(
         updatePlannerConstraints { current -> current.copy(maxDaysPerWeek = days) }
     }
 
+    fun setEarliestStart(time: String?) {
+        val trimmed = time?.trim()?.takeIf { it.isNotEmpty() }
+        val canonical = if (trimmed == null) {
+            null
+        } else {
+            val minutes = ClassSession.parseTimeMinutesOrNull(trimmed)
+            if (minutes == null) {
+                showError("ساعت شروع نامعتبر است؛ آن را به شکل ۰۸:۰۰ وارد کنید.")
+                return
+            }
+            val latest = _plannerConstraints.value.latestEndMinutes
+            if (latest != null && minutes >= latest) {
+                showError("ساعت شروع باید پیش از ساعت پایان مجاز باشد.")
+                return
+            }
+            ScheduleEngine.formatTime(minutes)
+        }
+        updatePlannerConstraints { current -> current.copy(earliestStartTime = canonical) }
+    }
+
+    fun setLatestEnd(time: String?) {
+        val trimmed = time?.trim()?.takeIf { it.isNotEmpty() }
+        val canonical = if (trimmed == null) {
+            null
+        } else {
+            val minutes = ClassSession.parseTimeMinutesOrNull(trimmed)
+            if (minutes == null) {
+                showError("ساعت پایان نامعتبر است؛ آن را به شکل ۲۲:۰۰ وارد کنید.")
+                return
+            }
+            val earliest = _plannerConstraints.value.earliestStartMinutes
+            if (earliest != null && earliest >= minutes) {
+                showError("ساعت پایان باید بعد از ساعت شروع مجاز باشد.")
+                return
+            }
+            ScheduleEngine.formatTime(minutes)
+        }
+        updatePlannerConstraints { current -> current.copy(latestEndTime = canonical) }
+    }
+
+    fun setUnavailableDay(dayOfWeek: Int, unavailable: Boolean) {
+        if (dayOfWeek !in 0..6) return
+        updatePlannerConstraints { current ->
+            if (unavailable) {
+                current.copy(
+                    unavailableDays = current.unavailableDays + dayOfWeek,
+                    preferredDays = current.preferredDays - dayOfWeek,
+                    avoidedDays = current.avoidedDays - dayOfWeek
+                )
+            } else {
+                current.copy(unavailableDays = current.unavailableDays - dayOfWeek)
+            }
+        }
+    }
+
+    fun setPreferredDay(dayOfWeek: Int, preferred: Boolean) {
+        if (dayOfWeek !in 0..6) return
+        if (preferred && dayOfWeek in _plannerConstraints.value.unavailableDays) {
+            showError("این روز به‌عنوان روز غیرقابل حضور انتخاب شده است؛ ابتدا آن را از روزهای غیرقابل حضور بردارید.")
+            return
+        }
+        updatePlannerConstraints { current ->
+            if (preferred) {
+                current.copy(preferredDays = current.preferredDays + dayOfWeek, avoidedDays = current.avoidedDays - dayOfWeek)
+            } else {
+                current.copy(preferredDays = current.preferredDays - dayOfWeek)
+            }
+        }
+    }
+
+    fun setAvoidedDay(dayOfWeek: Int, avoided: Boolean) {
+        if (dayOfWeek !in 0..6) return
+        updatePlannerConstraints { current ->
+            if (avoided) {
+                current.copy(avoidedDays = current.avoidedDays + dayOfWeek, preferredDays = current.preferredDays - dayOfWeek)
+            } else {
+                current.copy(avoidedDays = current.avoidedDays - dayOfWeek)
+            }
+        }
+    }
+
+    fun addPreferredFreeSlot(dayOfWeek: Int, startTime: String, endTime: String) {
+        val slot = BlockedSlot(dayOfWeek, startTime.trim(), endTime.trim())
+        if (dayOfWeek !in 0..6 || !slot.isValid) {
+            showError("بازهٔ زمانی نامعتبر است؛ ساعت پایان باید بعد از ساعت شروع باشد.")
+            return
+        }
+        updatePlannerConstraints { current ->
+            val updated = (current.preferredFreeSlots.filterNot { it == slot } + slot)
+                .distinct()
+                .sortedWith(compareBy({ it.dayOfWeek }, { it.startTime }, { it.endTime }))
+            current.copy(preferredFreeSlots = updated)
+        }
+    }
+
+    fun removePreferredFreeSlot(slot: BlockedSlot) {
+        val normalized = slot.copy(startTime = slot.startTime.trim(), endTime = slot.endTime.trim())
+        updatePlannerConstraints { current ->
+            current.copy(preferredFreeSlots = current.preferredFreeSlots.filterNot { it == normalized })
+        }
+    }
+
+    fun setMaxClassesPerDay(count: Int?) {
+        if (count != null && count !in 1..20) {
+            showError("حداکثر تعداد کلاس در روز باید بین ۱ تا ۲۰ باشد.")
+            return
+        }
+        updatePlannerConstraints { current -> current.copy(maxClassesPerDay = count) }
+    }
+
+    fun setPreferredClassesPerDay(count: Int?) {
+        if (count != null && count !in 1..20) {
+            showError("تعداد ترجیحی کلاس در روز باید بین ۱ تا ۲۰ باشد.")
+            return
+        }
+        updatePlannerConstraints { current -> current.copy(preferredClassesPerDay = count) }
+    }
+
+    fun setMaxDailyCredits(credits: Int?) {
+        if (credits != null && credits !in 1..40) {
+            showError("حداکثر واحد روزانه باید بین ۱ تا ۴۰ باشد.")
+            return
+        }
+        updatePlannerConstraints { current -> current.copy(maxDailyCredits = credits) }
+    }
+
+    fun setBalanceDailyLoad(enabled: Boolean) {
+        updatePlannerConstraints { current -> current.copy(balanceDailyLoad = enabled) }
+    }
+
+    fun setMaxGapMinutes(minutes: Int?) {
+        if (minutes != null && minutes !in 0..600) {
+            showError("سقف گپ دلخواه باید بین ۰ تا ۶۰۰ دقیقه باشد.")
+            return
+        }
+        updatePlannerConstraints { current -> current.copy(maxGapMinutes = minutes) }
+    }
+
+    fun setPreferConsecutiveClasses(enabled: Boolean) {
+        updatePlannerConstraints { current -> current.copy(preferConsecutiveClasses = enabled) }
+    }
+
+    fun setPreferShorterWaits(enabled: Boolean) {
+        updatePlannerConstraints { current -> current.copy(preferShorterWaits = enabled) }
+    }
+
+    fun setMaxLongGapsPerDay(count: Int?) {
+        if (count != null && count !in 0..10) {
+            showError("سهم گپ بلند روزانه باید بین ۰ تا ۱۰ باشد.")
+            return
+        }
+        updatePlannerConstraints { current -> current.copy(maxLongGapsPerDay = count) }
+    }
+
     fun clearPlannerConstraints() {
         setPlannerConstraints(PlannerConstraints.EMPTY)
     }
@@ -1584,6 +1770,14 @@ class CoursePlannerViewModel @Inject constructor(
     fun toggleCourseSelectedForGeneration(courseId: Long, isSelected: Boolean) {
         launchDbWrite(onErrorMessage = { "تغییر وضعیت انتخاب درس برای برنامه‌ساز ناموفق بود." }) {
             repository.toggleCourseSelectedForGeneration(courseId, isSelected)
+            rerunScheduleGeneratorIfGenerated()
+        }
+    }
+
+    fun setAllCoursesSelectedForGeneration(isSelected: Boolean) {
+        launchDbWrite(onErrorMessage = { "تغییر وضعیت انتخاب دروس برای برنامه‌ساز ناموفق بود." }) {
+            repository.setAllActiveCoursesSelectedForGeneration(isSelected)
+            rerunScheduleGeneratorIfGenerated()
         }
     }
 
@@ -1607,21 +1801,40 @@ class CoursePlannerViewModel @Inject constructor(
         // one; the busy flag is surfaced to the screen so it never looks frozen.
         if (_isGenerating.value) return
         _isGenerating.value = true
+        _generationProgress.value = 0
+        _pendingApply.value = null
         viewModelScope.launch {
-            val courses = coursesWithSections.value.filter { it.course.isSelectedForGeneration }
+            val searchContext = coroutineContext
+            val activeCourses = try {
+                repository.getActiveCoursesWithSectionsOnce()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _isGenerating.value = false
+                showError("خواندن اطلاعات دروس برای ساخت برنامه ناموفق بود.")
+                return@launch
+            }
+            val courses = activeCourses.filter { it.course.isSelectedForGeneration }
             if (courses.isEmpty()) {
                 _generationState.value = GenerationState(
                     isGenerated = true,
                     combinations = emptyList(),
                     rawCombinations = emptyList(),
-                    message = "هیچ درسی برای ساخت برنامه انتخاب نشده است. لطفاً در تب دروس، تیک «برنامه‌ساز» را فعال کنید."
+                    message = "هیچ درسی برای ساخت برنامه انتخاب نشده است. از فهرست «دروس هدف» دست‌کم یک درس را انتخاب کنید."
                 )
                 return@launch
             }
 
             // Group sections with details for each selected course (names kept
             // so courses without any usable section can be reported by name).
-            val sectionsGrouped = allSections.value.groupBy { it.course.id }
+            val allSectionsSnapshot = try {
+                repository.getAllSectionsWithDetailsOnce()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                allSections.value
+            }
+            val sectionsGrouped = allSectionsSnapshot.groupBy { it.course.id }
             val generatorCourses = courses.map { cws ->
                 ir.courseplanner.app.engine.GeneratorCourse(
                     courseName = cws.course.name,
@@ -1635,19 +1848,34 @@ class CoursePlannerViewModel @Inject constructor(
                 ScheduleEngine.generateTopSchedules(
                     courses = generatorCourses,
                     preference = _optimizationPreference.value,
-                    constraints = constraints
+                    constraints = constraints,
+                    onProgress = { nodes, _ -> _generationProgress.value = nodes },
+                    shouldCancel = { !searchContext.isActive }
                 )
             }
+            if (result.cancelled) return@launch
 
             if (result.ranked.isEmpty()) {
                 val skippedNote = if (result.skippedCourses.isNotEmpty()) {
                     " برای این دروس هیچ گروه قابل‌استفاده‌ای وجود ندارد: ${result.skippedCourses.joinToString("، ")}."
                 } else ""
                 val constraintNote = constraintRemovalNote(result.constraintRemovals)
+                val diagnosisNote = result.diagnosis?.let { diagnosis ->
+                    val pairNote = diagnosis.impossiblePairs.joinToString(" ") { pair ->
+                        "همهٔ گروه‌های «${pair.courseA}» و «${pair.courseB}» تداخل دارند."
+                    }
+                    val limitNote = if (diagnosis.activeHardLimits.isNotEmpty()) {
+                        " محدودیت‌های سخت فعال: ${diagnosis.activeHardLimits.joinToString("، ")}."
+                    } else ""
+                    val suggestionNote = if (diagnosis.suggestions.isNotEmpty()) {
+                        " پیشنهاد: ${diagnosis.suggestions.joinToString(" ")}"
+                    } else ""
+                    (if (pairNote.isNotEmpty()) " $pairNote" else "") + limitNote + suggestionNote
+                }.orEmpty()
                 val detail = if (skippedNote.isNotEmpty() || constraintNote.isNotEmpty()) {
-                    skippedNote + constraintNote
+                    skippedNote + constraintNote + diagnosisNote
                 } else {
-                    " همزمانی ساعات کلاس‌ها یا تداخل روز امتحانات مانع ساخت برنامه است."
+                    " هم‌زمانی ساعات کلاس‌ها یا تداخل روز امتحانات مانع ساخت برنامه است." + diagnosisNote
                 }
                 _generationState.value = GenerationState(
                     isGenerated = true,
@@ -1655,7 +1883,9 @@ class CoursePlannerViewModel @Inject constructor(
                     rawCombinations = emptyList(),
                     message = "هیچ ترکیب بدون تداخلی برای دروس انتخاب شده یافت نشد." + detail,
                     skippedCourses = result.skippedCourses,
-                    constraintRemovals = result.constraintRemovals
+                    constraintRemovals = result.constraintRemovals,
+                    diagnosis = result.diagnosis,
+                    totalValid = result.totalValid
                 )
             } else {
                 val skippedNote = if (result.skippedCourses.isNotEmpty()) {
@@ -1674,11 +1904,13 @@ class CoursePlannerViewModel @Inject constructor(
                         skippedNote + constraintNote + truncatedNote,
                     skippedCourses = result.skippedCourses,
                     constraintRemovals = result.constraintRemovals,
-                    truncated = result.truncated
+                    truncated = result.truncated,
+                    totalValid = result.totalValid
                 )
             }
         }.invokeOnCompletion {
             _isGenerating.value = false
+            _generationProgress.value = 0
             if (rerunGenerationAfterCurrent) {
                 rerunGenerationAfterCurrent = false
                 runScheduleGenerator()
@@ -1686,11 +1918,101 @@ class CoursePlannerViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Manual group change inside the currently previewed option. The change
+     * must satisfy every hard constraint and cannot overlap any other session;
+     * the conflict message names the actual conflicting course/time.
+     */
+    fun adjustCurrentGroup(courseId: Long, sectionId: Long) {
+        val state = _generationState.value
+        val current = state.combinations.getOrNull(state.currentIndex)
+        if (current == null) {
+            showError("برنامه‌ای برای ویرایش وجود ندارد.")
+            return
+        }
+        if (!state.isComplete) {
+            showError("این برنامه کامل نیست و ویرایش دستی روی آن مجاز نیست.")
+            return
+        }
+        if (current.schedule.none { it.course.id == courseId }) {
+            showError("این درس در برنامهٔ انتخاب‌شده وجود ندارد.")
+            return
+        }
+        viewModelScope.launch {
+            val snapshot = try {
+                repository.getAllSectionsWithDetailsOnce()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("CoursePlannerVM", "Loading sections for manual adjust failed", e)
+                showError("خواندن گروه‌های درس برای تغییر دستی ناموفق بود.")
+                return@launch
+            }
+            // A regeneration or option switch while loading makes this edit stale.
+            if (_generationState.value !== state) return@launch
+            val target = snapshot.firstOrNull {
+                it.course.id == courseId && it.section.id == sectionId
+            }
+            if (target == null) {
+                showError("گروه انتخاب‌شده برای این درس یافت نشد.")
+                return@launch
+            }
+            if (current.schedule.any { it.course.id == courseId && it.section.id == sectionId }) {
+                showInfo("این گروه از قبل برای درس «${target.course.name}» انتخاب شده است.")
+                return@launch
+            }
+            val constraints = _plannerConstraints.value
+            val newSchedule = current.schedule.map {
+                if (it.course.id == courseId) target else it
+            }
+            val violations = ScheduleEngine.validateSchedule(newSchedule, constraints)
+            if (violations.isNotEmpty()) {
+                showError("تغییر گروه ممکن نیست: " + violations.joinToString(" "))
+                return@launch
+            }
+            val evaluated = ScheduleEngine.evaluateSchedule(
+                newSchedule,
+                _optimizationPreference.value,
+                constraints
+            )
+            val leadingTags = current.tags.takeWhile { it == "پیشنهاد برتر هوشمند" }
+            val newScored = evaluated.copy(
+                tags = leadingTags + evaluated.tags + "ویرایش دستی",
+                highlights = emptyList()
+            )
+            val latest = _generationState.value
+            if (latest !== state) return@launch
+            val newCombinations = state.combinations.toMutableList().also {
+                it[state.currentIndex] = newScored
+            }
+            val newRaw = state.rawCombinations.toMutableList().also {
+                if (state.currentIndex in it.indices) it[state.currentIndex] = newSchedule
+            }
+            _generationState.value = state.copy(
+                combinations = newCombinations,
+                rawCombinations = newRaw,
+                message = "برنامه به‌صورت دستی ویرایش شد و امتیاز آن دوباره محاسبه شد."
+            )
+            _pendingApply.value = null
+            showInfo("گروه درس «${target.course.name}» تغییر کرد و امتیاز برنامه بازمحاسبه شد.")
+        }
+    }
+
+    /** Selects an option from the comparison list; configuration is untouched. */
+    fun selectCombination(index: Int) {
+        val state = _generationState.value
+        if (index !in state.combinations.indices) return
+        if (state.currentIndex == index) return
+        _generationState.value = state.copy(currentIndex = index)
+        _pendingApply.value = null
+    }
+
     fun nextCombination() {
         val state = _generationState.value
         if (state.combinations.isNotEmpty()) {
             val next = (state.currentIndex + 1) % state.combinations.size
             _generationState.value = state.copy(currentIndex = next)
+            _pendingApply.value = null
         }
     }
 
@@ -1699,6 +2021,73 @@ class CoursePlannerViewModel @Inject constructor(
         if (state.combinations.isNotEmpty()) {
             val prev = if (state.currentIndex - 1 < 0) state.combinations.size - 1 else state.currentIndex - 1
             _generationState.value = state.copy(currentIndex = prev)
+            _pendingApply.value = null
+        }
+    }
+
+    /** Opens the explicit save preview for the currently shown option. */
+    fun requestApplyCurrentGeneratedSchedule() {
+        val state = _generationState.value
+        val scored = state.combinations.getOrNull(state.currentIndex)
+        if (scored == null || scored.schedule.isEmpty()) return
+        if (!state.isComplete) {
+            showError(
+                "این برنامه کامل نیست و قابل ذخیره نیست؛ برای این دروس گروه قابل‌استفاده‌ای وجود ندارد: " +
+                    state.skippedCourses.joinToString("، ") +
+                    ". ابتدا برای آن‌ها گروه تعریف کنید (یا آن‌ها را از برنامه‌ساز خارج کنید)."
+            )
+            return
+        }
+        val existing = enrolledSections.value
+        _pendingApply.value = ScheduleApplyPreview(
+            optionIndex = state.currentIndex,
+            schedule = scored.schedule,
+            replacesExisting = existing.isNotEmpty(),
+            existingCourseNames = existing.map { it.course.name }.distinct(),
+            newCourseNames = scored.schedule.map { it.course.name }.distinct()
+        )
+    }
+
+    fun dismissApplyPreview() {
+        if (_isSavingSchedule.value) return
+        _pendingApply.value = null
+    }
+
+    /**
+     * Persists the exact previewed schedule after explicit confirmation. Saving
+     * state is surfaced to the UI; failures keep the preview open and explain.
+     */
+    fun confirmApplyPendingSchedule() {
+        val preview = _pendingApply.value ?: return
+        if (_isSavingSchedule.value) return
+        _isSavingSchedule.value = true
+        viewModelScope.launch {
+            try {
+                when (val applied = repository.applySchedule(preview.schedule)) {
+                    CourseRepository.ApplyScheduleResult.Success -> {
+                        showInfo("برنامه با موفقیت ذخیره شد و به‌عنوان برنامهٔ هفتگی فعال شد.")
+                        _pendingApply.value = null
+                        _currentDestination.value = AppDestination.HOME
+                    }
+                    is CourseRepository.ApplyScheduleResult.Incomplete -> {
+                        showError(
+                            "ذخیره نشد؛ این برنامه دروس زیر را پوشش نمی‌دهد: " +
+                                applied.missingCourseNames.joinToString("، ") +
+                                ". برنامه‌ساز را دوباره اجرا کنید."
+                        )
+                    }
+                    CourseRepository.ApplyScheduleResult.Empty -> {
+                        showError("برنامه‌ای برای ذخیره وجود ندارد.")
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("CoursePlannerVM", "Saving generated schedule failed", e)
+                showError("ذخیرهٔ برنامه ناموفق بود؛ برنامهٔ فعلی تغییری نکرد. لطفاً دوباره تلاش کنید.")
+            } finally {
+                _isSavingSchedule.value = false
+            }
         }
     }
 
@@ -3136,6 +3525,14 @@ class CoursePlannerViewModel @Inject constructor(
         val coursesWithSections: List<CourseWithSections>,
     )
 
+    private data class ScheduleStatusSlice(
+        val isLoading: Boolean,
+        val isSaving: Boolean,
+        val progress: Int,
+        val pendingApply: ScheduleApplyPreview?,
+        val enrolledSections: List<SectionWithDetails>,
+    )
+
     private data class ScheduleContextSlice(
         val preferences: UserPreferences,
         val attendanceRecords: List<AttendanceRecord>,
@@ -3153,6 +3550,16 @@ class CoursePlannerViewModel @Inject constructor(
         ScheduleCoreSlice(generation, generating, pref, constraints, courses)
     }
 
+    private val scheduleStatusFlow = combine(
+        _isScheduleLoading,
+        _isSavingSchedule,
+        _generationProgress,
+        _pendingApply,
+        enrolledSections,
+    ) { loading, saving, progress, pending, enrolled ->
+        ScheduleStatusSlice(loading, saving, progress, pending, enrolled)
+    }
+
     private val scheduleContextFlow = combine(
         userPreferences,
         attendanceRecords,
@@ -3162,16 +3569,26 @@ class CoursePlannerViewModel @Inject constructor(
         ScheduleContextSlice(preferences, records, overrides, policies)
     }
 
+    private val scheduleContextWithStatusFlow = combine(
+        scheduleContextFlow,
+        scheduleStatusFlow,
+    ) { context, status -> context to status }
+
     val scheduleUiState: StateFlow<ScheduleUiState> = combine(
         scheduleCoreFlow,
-        scheduleContextFlow,
-    ) { core, context ->
+        scheduleContextWithStatusFlow,
+    ) { core, (context, status) ->
         ScheduleUiState(
             generationState = core.generationState,
             isGenerating = core.isGenerating,
+            isLoading = status.isLoading,
+            isSaving = status.isSaving,
+            generationProgress = status.progress,
+            pendingApply = status.pendingApply,
             optimizationPreference = core.optimizationPreference,
             plannerConstraints = core.plannerConstraints,
             coursesWithSections = core.coursesWithSections,
+            enrolledSections = status.enrolledSections,
             preferences = context.preferences,
             attendanceRecords = context.attendanceRecords,
             attendanceSessionOverrides = context.sessionOverrides,
@@ -3190,7 +3607,16 @@ class CoursePlannerViewModel @Inject constructor(
             ScheduleEvent.Generate -> runScheduleGenerator()
             ScheduleEvent.PreviousCombination -> previousCombination()
             ScheduleEvent.NextCombination -> nextCombination()
+            is ScheduleEvent.SelectCombination -> selectCombination(event.index)
             ScheduleEvent.ApplyGeneratedSchedule -> applyCurrentGeneratedSchedule()
+            ScheduleEvent.RequestApplyGeneratedSchedule -> requestApplyCurrentGeneratedSchedule()
+            ScheduleEvent.ConfirmApplyGeneratedSchedule -> confirmApplyPendingSchedule()
+            ScheduleEvent.DismissApplyPreview -> dismissApplyPreview()
+            is ScheduleEvent.SetCourseSelectedForGeneration ->
+                toggleCourseSelectedForGeneration(event.courseId, event.isSelected)
+            is ScheduleEvent.SetAllCoursesSelectedForGeneration ->
+                setAllCoursesSelectedForGeneration(event.isSelected)
+            is ScheduleEvent.AdjustCurrentGroup -> adjustCurrentGroup(event.courseId, event.sectionId)
             is ScheduleEvent.AddBlockedSlot ->
                 addBlockedSlot(event.dayOfWeek, event.startTime, event.endTime)
             is ScheduleEvent.RemoveBlockedSlot -> removeBlockedSlot(event.slot)
@@ -3201,6 +3627,23 @@ class CoursePlannerViewModel @Inject constructor(
             is ScheduleEvent.SetInstructorPreferred ->
                 setInstructorPreferred(event.name, event.preferred)
             is ScheduleEvent.SetMaxDaysPerWeek -> setMaxDaysPerWeek(event.days)
+            is ScheduleEvent.SetEarliestStart -> setEarliestStart(event.time)
+            is ScheduleEvent.SetLatestEnd -> setLatestEnd(event.time)
+            is ScheduleEvent.SetUnavailableDay -> setUnavailableDay(event.dayOfWeek, event.unavailable)
+            is ScheduleEvent.SetMaxClassesPerDay -> setMaxClassesPerDay(event.count)
+            is ScheduleEvent.SetMaxDailyCredits -> setMaxDailyCredits(event.credits)
+            is ScheduleEvent.SetPreferredDay -> setPreferredDay(event.dayOfWeek, event.preferred)
+            is ScheduleEvent.SetAvoidedDay -> setAvoidedDay(event.dayOfWeek, event.avoided)
+            is ScheduleEvent.AddPreferredFreeSlot ->
+                addPreferredFreeSlot(event.dayOfWeek, event.startTime, event.endTime)
+            is ScheduleEvent.RemovePreferredFreeSlot -> removePreferredFreeSlot(event.slot)
+            is ScheduleEvent.SetPreferredClassesPerDay -> setPreferredClassesPerDay(event.count)
+            is ScheduleEvent.SetBalanceDailyLoad -> setBalanceDailyLoad(event.enabled)
+            is ScheduleEvent.SetMaxGapMinutes -> setMaxGapMinutes(event.minutes)
+            is ScheduleEvent.SetPreferConsecutiveClasses -> setPreferConsecutiveClasses(event.enabled)
+            is ScheduleEvent.SetPreferShorterWaits -> setPreferShorterWaits(event.enabled)
+            is ScheduleEvent.SetMaxLongGapsPerDay -> setMaxLongGapsPerDay(event.count)
+            is ScheduleEvent.UpdatePlannerConstraints -> setPlannerConstraints(event.constraints)
             ScheduleEvent.ClearPlannerConstraints -> clearPlannerConstraints()
             is ScheduleEvent.MarkAttendance -> markAttendance(
                 sectionId = event.sectionId,

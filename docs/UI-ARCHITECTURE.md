@@ -233,6 +233,57 @@ courses (`presentation/passedcourses`), academic records
 (`presentation/records`), end term (`presentation/endterm`) and settings
 (`presentation/settings`).
 
+#### Smart Schedule Builder (`presentation/schedule`)
+
+- **Screen composition**: `ScheduleScreen.kt` owns the responsive shell
+  (`BoxWithConstraints`; single column below 840 dp, comparison/preview
+  two-column at `>= 840.dp`), collects `scheduleUiState`, and preserves the
+  attendance recording block. UI pieces live in `schedule/ScheduleSetup.kt`
+  (header summary, target courses, strategy cards, constraints card, generate
+  actions, active timetable), `schedule/ScheduleResults.kt` (comparison strip,
+  selected-option metrics/daily distribution/soft violations/timetable,
+  explanation and apply-preview sheets, no-valid diagnosis, manual adjust) and
+  `schedule/ScheduleUi.kt` (Persian number/time helpers, course color map,
+  group legend, pills/progress helpers). `PlannerConstraintsSheet.kt` is the
+  categorized expandable constraint editor with hard/soft badges and active
+  chips.
+- **Contract**: `ScheduleUiState` carries loading/generating progress/saving
+  flags, `pendingApply: ScheduleApplyPreview?`, enrolled sections and the
+  selected generated option. `ScheduleEvent` covers course targeting
+  (`SetCourseSelectedForGeneration`, `SetAllCoursesSelectedForGeneration`),
+  all hard/soft constraint edits, `SelectCombination`,
+  `RequestApplyGeneratedSchedule` / `ConfirmApplyGeneratedSchedule` /
+  `DismissApplyPreview`, and `AdjustCurrentGroup(courseId, sectionId)`.
+  Legacy `Generate` / `ApplyGeneratedSchedule` remain compatible.
+- **Engine**: `ScheduleEngine.generateTopSchedules` snapshots real sections,
+  filters hard rules with removal reporting, runs pruned backtracking with
+  optional progress/cancel callbacks, scores per `OptimizationPreference`
+  (BALANCED/MIN_GAPS/MIN_DAYS/NO_EARLY_MORNING with distinct gap/day/early
+  weights), annotates real-data highlights and produces a `ScheduleDiagnosis`
+  for empty results. `validateSchedule` is the single conflict/hard-rule check
+  reused by manual group edits; `explainSchedule` renders concrete reasons.
+- **Constraints persistence**: `PlannerConstraints` normalizes day sets and
+  time windows; `PlannerConstraintsJson` serializes new optional root keys
+  (`earliestStartTime`, `latestEndTime`, unavailable/preferred/avoided days,
+  max gap/classes/credits, long gaps, free periods, consecutive/shorter-wait/
+  balance flags) while `PlannerConstraintsEntity` packs them under an `"extra"`
+  key inside the existing `lockedGroups` JSON column. No Room schema bump
+  (stays v9); backups keep `schemaVersion=2` and default legacy archives.
+- **Saving**: `requestApplyCurrentGeneratedSchedule` builds an explicit
+  `ScheduleApplyPreview` from the chosen option versus currently enrolled
+  sections (refuses incomplete plans), and `confirmApplyPendingSchedule` calls
+  `CourseRepository.applySchedule`, which deduplicates sections, validates
+  selected-course coverage, replaces enrollment only for covered courses and
+  leaves unrelated courses, attendance and history untouched. Nothing saves
+  before confirmation.
+- **Tests**: `ScheduleScenariosTest` (A–H engine scenarios plus filters/
+  validation/normalization), `ScheduleBuilderViewModelTest` (I/J, manual
+  adjust, soft trade-offs, constraint events, target selection),
+  `ScheduleScreenUiTest` (K narrow 320 dp RTL flow and bounds, overwrite
+  warning/cancel, no-valid diagnosis, missing groups, soft notice), extended
+  `PlannerConstraintsPersistenceTest`, `BackupCodecTest` and
+  `PlannerConstraintsUiTest`.
+
 #### Courses center (`presentation/courses`)
 
 - `CoursesUiState` carries both active and archived snapshots;

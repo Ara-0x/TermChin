@@ -9,6 +9,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -16,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.room.Room
@@ -247,6 +249,153 @@ class PlannerConstraintsUiTest {
         assertTrue(events.contains("maxDays:null"))
         assertTrue(events.contains("clearAll"))
         assertTrue(events.contains("dismiss"))
+    }
+
+    @Test
+    fun categorizedSheetExposesNewTimeDayGapAndDailyWorkloadControls() {
+        val events = mutableListOf<String>()
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                MyApplicationTheme {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background)
+                    ) {
+                        PlannerConstraintsSheet(
+                            constraints = PlannerConstraints(),
+                            selectedCourses = emptyList(),
+                            onAddBlockedSlot = { _, _, _ -> },
+                            onRemoveBlockedSlot = { },
+                            onSetLockedGroup = { _, _ -> },
+                            onClearLockedGroup = { },
+                            onSetInstructorBanned = { _, _ -> },
+                            onSetInstructorPreferred = { _, _ -> },
+                            onSetMaxDaysPerWeek = { },
+                            onClearAll = { },
+                            onDismiss = { },
+                            onSetEarliestStart = { events.add("earliest:$it") },
+                            onSetLatestEnd = { events.add("latest:$it") },
+                            onSetUnavailableDay = { day, value -> events.add("unavailable:$day:$value") },
+                            onSetPreferredDay = { day, value -> events.add("preferred:$day:$value") },
+                            onSetAvoidedDay = { day, value -> events.add("avoided:$day:$value") },
+                            onAddPreferredFreeSlot = { day, start, end ->
+                                events.add("free:$day:$start:$end")
+                            },
+                            onRemovePreferredFreeSlot = { },
+                            onSetMaxClassesPerDay = { events.add("maxClasses:$it") },
+                            onSetPreferredClassesPerDay = { events.add("preferredClasses:$it") },
+                            onSetMaxDailyCredits = { events.add("maxCredits:$it") },
+                            onSetBalanceDailyLoad = { events.add("balance:$it") },
+                            onSetMaxGapMinutes = { events.add("maxGap:$it") },
+                            onSetPreferConsecutiveClasses = { events.add("consecutive:$it") },
+                            onSetPreferShorterWaits = { events.add("shorterWaits:$it") },
+                            onSetMaxLongGapsPerDay = { events.add("longGaps:$it") }
+                        )
+                    }
+                }
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        // All five categories exist and are expanded by default.
+        listOf(
+            "constraints_category_time",
+            "constraints_category_days",
+            "constraints_category_gap",
+            "constraints_category_daily",
+            "constraints_category_personal"
+        ).forEach { tag -> composeTestRule.onNodeWithTag(tag).performScrollTo().assertExists() }
+
+        // Time window
+        composeTestRule.onNodeWithTag("constraints_earliest_input")
+            .performScrollTo()
+            .performTextReplacement("09:30")
+        composeTestRule.onNodeWithTag("constraints_earliest_apply")
+            .performScrollTo()
+            .performClick()
+        composeTestRule.onNodeWithTag("constraints_latest_input")
+            .performScrollTo()
+            .performTextReplacement("17:00")
+        composeTestRule.onNodeWithTag("constraints_latest_apply")
+            .performScrollTo()
+            .performClick()
+
+        // Days: hard unavailable + soft preferred/avoided
+        composeTestRule.onNodeWithTag("constraints_unavailable_day_5")
+            .performScrollTo()
+            .performClick()
+        composeTestRule.onNodeWithTag("constraints_preferred_day_2")
+            .performScrollTo()
+            .performClick()
+        composeTestRule.onNodeWithTag("constraints_avoided_day_0")
+            .performScrollTo()
+            .performClick()
+
+        // Gaps & waiting
+        composeTestRule.onNodeWithTag("constraints_max_gap_60")
+            .performScrollTo()
+            .performClick()
+        composeTestRule.onNodeWithTag("constraints_long_gaps_1")
+            .performScrollTo()
+            .performClick()
+        composeTestRule.onNodeWithTag("constraints_consecutive_toggle")
+            .performScrollTo()
+            .performClick()
+        composeTestRule.onNodeWithTag("constraints_shorter_waits_toggle")
+            .performScrollTo()
+            .performClick()
+        composeTestRule.onNodeWithTag("constraints_free_day_3")
+            .performScrollTo()
+            .performClick()
+        composeTestRule.onNodeWithTag("constraints_free_start")
+            .performScrollTo()
+            .performTextReplacement("10:00")
+        composeTestRule.onNodeWithTag("constraints_free_end")
+            .performScrollTo()
+            .performTextReplacement("12:00")
+        composeTestRule.onNodeWithTag("constraints_add_free")
+            .performScrollTo()
+            .performClick()
+
+        // Daily workload
+        composeTestRule.onNodeWithTag("constraints_max_classes_2")
+            .performScrollTo()
+            .performClick()
+        composeTestRule.onNodeWithTag("constraints_preferred_classes_1")
+            .performScrollTo()
+            .performClick()
+        composeTestRule.onNodeWithTag("constraints_max_credits_6")
+            .performScrollTo()
+            .performClick()
+        composeTestRule.onNodeWithTag("constraints_balance_toggle")
+            .performScrollTo()
+            .performClick()
+
+        assertTrue(events.contains("earliest:09:30"))
+        assertTrue(events.contains("latest:17:00"))
+        assertTrue(events.contains("unavailable:5:true"))
+        assertTrue(events.contains("preferred:2:true"))
+        assertTrue(events.contains("avoided:0:true"))
+        assertTrue(events.contains("maxGap:60"))
+        assertTrue(events.contains("longGaps:1"))
+        assertTrue(events.contains("consecutive:true"))
+        assertTrue(events.contains("shorterWaits:true"))
+        assertTrue(events.contains("free:3:10:00:12:00"))
+        assertTrue(events.contains("maxClasses:2"))
+        assertTrue(events.contains("preferredClasses:1"))
+        assertTrue(events.contains("maxCredits:6"))
+        assertTrue(events.contains("balance:true"))
+
+        // A category header collapses and re-expands its body.
+        composeTestRule.onNodeWithTag("constraints_category_gap")
+            .performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeTestRule.onNodeWithTag("constraints_max_gap_60").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("constraints_category_gap")
+            .performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeTestRule.onNodeWithTag("constraints_max_gap_60").assertExists()
     }
 
     @Test

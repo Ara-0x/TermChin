@@ -4,6 +4,77 @@ Notable changes to TermChin (Course Planner), newest first.
 Versions are written as `versionName (versionCode)` exactly as they appear in
 `app/build.gradle.kts` — the single source of truth also checked by CI.
 
+## [Unreleased] — Smart Schedule Builder redesign: constraints, comparison & safe apply
+
+«برنامه‌ساز» becomes an intelligent academic scheduling assistant built on the
+existing Room models, repository, ViewModel and `ScheduleEngine` — no parallel
+scheduling system, invented groups or mock class times. Existing data,
+migrations (schema stays v9) and backups stay compatible.
+
+- **Student setup flow** (`ScheduleScreen.kt`, `ui/screens/schedule/`): compact
+  header summary (selected courses, units, courses with valid groups, current
+  strategy/constraint state), target-course list over all active (non-archived)
+  courses with include/exclude toggles, select-all/deselect-all, expandable real
+  group/session preview, explicit missing-group flags, four strategy cards and
+  a categorized constraints sheet with active-constraint chips and reset.
+- **Hard vs soft constraints** (`PlannerConstraints.kt`): hard rules (earliest
+  start, latest end, unavailable/blocked days and intervals, max classes per
+  day, max daily credits, blocked slots, locked groups, banned instructors,
+  max days per week) are never violated; soft preferences (preferred/avoided
+  days, max gap, consecutive classes, shorter waits, long-gap allowance,
+  preferred free periods, preferred instructors, daily balance) only affect
+  ranking and can be traded off with explicit explanations. All controls
+  support add/edit/remove, normalization and validation. New fields persist as
+  optional root keys in the existing `planner_constraints` JSON; Room stores
+  them under the existing `lockedGroups` column as an `"extra"` object, so the
+  schema stays v9, legacy rows default cleanly and ZIP backup
+  `schemaVersion=2` round-trips them (older archives import with defaults).
+- **Engine upgrades** (`ScheduleEngine.kt`): hard pre-filters report removed
+  courses and constraint kinds instead of silently dropping them; backtracking
+  adds per-day class/credit pruning, cancellation and progress callbacks;
+  strategy-specific weights differ for gap/day/early-start factors while the
+  legacy scoring path stays exact when new soft fields are unset; gap soft
+  rules evaluate real even/odd academic weeks; real-data highlight labels
+  («بهترین توازن کلی»، «کمترین گپ»، «کمترین روزها»، «شروع دیرتر»); empty
+  results carry a diagnosis (conflicting course pairs, active hard limits,
+  relaxation suggestions); `validateSchedule` and `explainSchedule` expose
+  verifiable checks and concrete explanations. Generation is deterministic for
+  identical inputs.
+- **Comparison, explanation & preview**: every generated option shows selected
+  groups, class days, weekly hours, idle time, earliest start, latest end,
+  daily distribution, unsatisfied soft preferences and computed labels, plus a
+  compact RTL weekly timetable using consistent course colors. Users can switch
+  options without losing configuration, open a detailed «چرا این برنامه؟»
+  explanation sheet, see soft trade-off notices, or adjust a course group
+  manually with immediate conflict detection naming conflicting sessions and
+  score recalculation. No-valid-schedule state explains the hard blockers and
+  suggests relaxations while keeping the existing configuration editable.
+- **Safe saving** (`CourseRepository.applySchedule`): «انتخاب و ذخیره برنامه»
+  opens an explicit preview sheet showing the full schedule/groups and whether
+  the active timetable will be replaced (with existing course names and
+  confirmation when overwriting). Saving replaces only courses covered by the
+  plan, preserves unrelated enrollments, attendance and history, deduplicates
+  sessions, flips enrollment flags, refuses incomplete plans and never
+  auto-saves. Generated alternatives remain honestly unsaved until confirmed;
+  saved-timetable summary is shown without inventing saved alternatives.
+- **Responsive, RTL & states**: mobile-first single column with bottom sheet
+  for constraints and readable timetable, two-column desktop (`>= 840.dp`),
+  48 dp+ touch targets, no horizontal overflow at 320 dp, Vazirmatn RTL,
+  loading/generating progress/success/no-valid/missing-groups/saving/
+  save-success/save-failure states, and the existing attendance block preserved.
+- **Tests & visual baselines**: new `ScheduleScenariosTest` (Scenarios A–H:
+  full multi-course generation, overlap rejection, multi-session groups,
+  late-start/min-gap/min-days ranking, hard-conflict diagnosis, soft
+  trade-offs, hard filters, validation, normalization),
+  `ScheduleBuilderViewModelTest` (Scenarios I/J, manual adjust, soft trade-off,
+  constraint events, target selection, incomplete guard),
+  `ScheduleScreenUiTest` (Scenario K narrow RTL bounds and full flow, overwrite
+  warning/cancel/confirm, no-valid state, targets, soft notice), plus extended
+  `PlannerConstraintsPersistenceTest`, `BackupCodecTest` and
+  `PlannerConstraintsUiTest`; refreshed light/dark Schedule design baselines.
+
+Baseline: **77 suites / 604 tests, 0 failures**.
+
 ## [Unreleased] — Courses center redesign: archive, groups, syllabus & dedicated details
 
 «دروس من» becomes a premium academic course management center in the same

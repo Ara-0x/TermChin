@@ -42,6 +42,11 @@ interface SectionDao {
     @Query("SELECT * FROM course_sections")
     fun getAllSectionsWithDetails(): Flow<List<SectionWithDetails>>
 
+    /** One-shot snapshot of all sections with course/session details. */
+    @Transaction
+    @Query("SELECT * FROM course_sections")
+    suspend fun getAllSectionsWithDetailsOnce(): List<SectionWithDetails>
+
     @Transaction
     @Query("SELECT * FROM course_sections WHERE id = :sectionId LIMIT 1")
     suspend fun getSectionWithDetailsById(sectionId: Long): SectionWithDetails?
