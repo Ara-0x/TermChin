@@ -4,7 +4,19 @@ Notable changes to TermChin (Course Planner), newest first.
 Versions are written as `versionName (versionCode)` exactly as they appear in
 `app/build.gradle.kts` — the single source of truth also checked by CI.
 
-## [Unreleased] — Smart Schedule Builder redesign: constraints, comparison & safe apply
+## [2.24.0] (41) — 2026-12-28 Lumen redesign, attendance, courses center & smart schedule builder
+
+This release bundles the complete Aurora/Lumen visual and architectural refresh
+with four major feature redesigns since 2.23.0: the hybrid attendance system,
+the Settings control center with configurable term length, the Courses center
+with archive/groups/syllabus/details, and the Smart Schedule Builder with
+hard/soft constraints, comparison and safe apply. All Room upgrades
+(v7→v8 attendance, v8→v9 course archive) are non-destructive and existing
+backups/imports stay compatible (ZIP backup `schemaVersion=2`).
+
+Baseline: **77 suites / 604 tests, 0 failures**.
+
+### Smart Schedule Builder redesign: constraints, comparison & safe apply
 
 «برنامه‌ساز» becomes an intelligent academic scheduling assistant built on the
 existing Room models, repository, ViewModel and `ScheduleEngine` — no parallel
@@ -75,7 +87,7 @@ migrations (schema stays v9) and backups stay compatible.
 
 Baseline: **77 suites / 604 tests, 0 failures**.
 
-## [Unreleased] — Courses center redesign: archive, groups, syllabus & dedicated details
+### Courses center redesign: archive, groups, syllabus & dedicated details
 
 «دروس من» becomes a premium academic course management center in the same
 Dark Academic Intelligence visual language as Home, Attendance and Settings,
@@ -133,7 +145,7 @@ repositories, attendance/schedule/syllabus links and backups stay compatible.
 
 Baseline: **74 suites / 580 tests, 0 failures**.
 
-## [Unreleased] — Settings control center redesign & configurable term length
+### Settings control center redesign & configurable term length
 
 Settings becomes a responsive personal control center without inventing any
 account backend or decorative toggles. All existing data, imports/exports,
@@ -186,7 +198,7 @@ backups and attendance records stay compatible.
 
 Baseline: **71 suites / 542 tests, 0 failures**.
 
-## [Unreleased] — Hybrid attendance management system
+### Hybrid attendance management system
 
 Attendance becomes a hybrid system: sessions are derived from the weekly
 timetable for the configured semester length (default 16 weeks, configurable
@@ -230,7 +242,7 @@ or percentages.
 
 Baseline: **69 suites / 511 tests, 0 failures**.
 
-## [Unreleased] — Aurora design system & UDF/MVI presentation refactor
+### Aurora design system & UDF/MVI presentation refactor
 
 A visual and architectural refresh with no schema, backup, import/export,
 reminder or widget behaviour changes.
