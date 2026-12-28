@@ -24,6 +24,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -135,11 +136,22 @@ class ScheduleBuilderViewModelTest {
         withTimeout(10_000) { viewModel.allSections.first { it.isNotEmpty() } }
     }
 
-    private suspend fun awaitGenerated(): GenerationState {
+    /**
+     * Waits on BOTH generationState and isGenerating via combine so a result
+     * emitted right before invokeOnCompletion flips isGenerating to false can
+     * never be missed (which made plain generationState.first flaky on CI).
+     */
+    private suspend fun awaitGeneration(
+        predicate: (GenerationState) -> Boolean = { it.isGenerated }
+    ): GenerationState {
         return withTimeout(10_000) {
-            viewModel.generationState.first { it.isGenerated && !viewModel.isGenerating.value }
+            combine(viewModel.generationState, viewModel.isGenerating) { state, generating ->
+                state to generating
+            }.first { (state, generating) -> !generating && predicate(state) }.first
         }
     }
+
+    private suspend fun awaitGenerated(): GenerationState = awaitGeneration { it.isGenerated }
 
     // ---------------------------------------------------------------- Scenario I
 
@@ -524,12 +536,8 @@ class ScheduleBuilderViewModelTest {
 
         // The hardest rule (earliest 09:00) removes math group 02 (08:00) and
         // the regenerated result reports the affected course + reason.
-        val regenerated = withTimeout(10_000) {
-            viewModel.generationState.first { state ->
-                state.isGenerated &&
-                    !viewModel.isGenerating.value &&
-                    state.constraintRemovals.any { it.courseId == mathId }
-            }
+        val regenerated = awaitGeneration { state ->
+            state.isGenerated && state.constraintRemovals.any { it.courseId == mathId }
         }
         assertTrue(regenerated.combinations.isNotEmpty())
         assertTrue(
@@ -572,23 +580,18 @@ class ScheduleBuilderViewModelTest {
         // Course selection: excluding a course re-runs and removes it from results;
         // deselect-all yields a clean empty state, select-all restores both.
         viewModel.onScheduleEvent(ScheduleEvent.SetCourseSelectedForGeneration(mathId, false))
-        val withoutMath = withTimeout(10_000) {
-            viewModel.generationState.first { state ->
-                state.isGenerated &&
-                    !viewModel.isGenerating.value &&
-                    state.combinations.isNotEmpty() &&
-                    state.combinations.all { scored ->
-                        scored.schedule.none { it.course.id == mathId }
-                    }
-            }
+        val withoutMath = awaitGeneration { state ->
+            state.isGenerated &&
+                state.combinations.isNotEmpty() &&
+                state.combinations.all { scored ->
+                    scored.schedule.none { it.course.id == mathId }
+                }
         }
         assertTrue(withoutMath.combinations.isNotEmpty())
 
         viewModel.onScheduleEvent(ScheduleEvent.SetAllCoursesSelectedForGeneration(false))
-        val none = withTimeout(10_000) {
-            viewModel.generationState.first { state ->
-                state.isGenerated && state.combinations.isEmpty()
-            }
+        val none = awaitGeneration { state ->
+            state.isGenerated && state.combinations.isEmpty()
         }
         assertTrue(none.message.orEmpty().contains("هیچ درسی"))
         withTimeout(10_000) {
@@ -596,12 +599,8 @@ class ScheduleBuilderViewModelTest {
         }
 
         viewModel.onScheduleEvent(ScheduleEvent.SetAllCoursesSelectedForGeneration(true))
-        val restored = withTimeout(10_000) {
-            viewModel.generationState.first { state ->
-                state.isGenerated &&
-                    !viewModel.isGenerating.value &&
-                    state.combinations.isNotEmpty()
-            }
+        val restored = awaitGeneration { state ->
+            state.isGenerated && state.combinations.isNotEmpty()
         }
         assertTrue(restored.combinations.any { scored -> scored.schedule.any { it.course.id == mathId } })
     }
@@ -614,9 +613,7 @@ class ScheduleBuilderViewModelTest {
 
         viewModel.onScheduleEvent(ScheduleEvent.SetMaxDaysPerWeek(1))
         viewModel.onScheduleEvent(ScheduleEvent.Generate)
-        val empty = withTimeout(10_000) {
-            viewModel.generationState.first { it.isGenerated && !viewModel.isGenerating.value }
-        }
+        val empty = awaitGeneration { it.isGenerated }
         assertTrue(empty.combinations.isEmpty())
         assertNotNull(empty.diagnosis)
         assertTrue(empty.diagnosis!!.activeHardLimits.any { it.contains("1 روز") })
