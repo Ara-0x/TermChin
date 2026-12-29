@@ -33,7 +33,8 @@ object AppModule {
             attendanceDao = database.attendanceDao(),
             academicTermDao = database.academicTermDao(),
             attendanceSessionDao = database.attendanceSessionDao(),
-            attendancePolicyDao = database.attendancePolicyDao()
+            attendancePolicyDao = database.attendancePolicyDao(),
+            examDao = database.examDao()
         )
 
     /** One downloader: its `.part` bookkeeping lives on disk, not in memory. */

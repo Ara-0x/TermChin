@@ -31,12 +31,17 @@ import ir.courseplanner.app.data.model.DataCounts
 import ir.courseplanner.app.data.model.DataDeletionSelection
 import ir.courseplanner.app.data.model.DocumentCategory
 import ir.courseplanner.app.data.model.DocumentWithCourse
+import ir.courseplanner.app.data.model.Exam
+import ir.courseplanner.app.data.model.ExamType
 import ir.courseplanner.app.data.model.PassedCourse
 import ir.courseplanner.app.data.model.SectionWithDetails
 import ir.courseplanner.app.data.model.TermCourseStatus
 import ir.courseplanner.app.data.model.WeekType
 import ir.courseplanner.app.data.model.normalizeCode
 import ir.courseplanner.app.data.preferences.AppColorTheme
+import ir.courseplanner.app.data.preferences.DEFAULT_EXAM_VIEW_MODE
+import ir.courseplanner.app.data.preferences.EXAM_VIEW_MODE_CALENDAR
+import ir.courseplanner.app.data.preferences.EXAM_VIEW_MODE_LIST
 import ir.courseplanner.app.data.preferences.PreferencesManager
 import ir.courseplanner.app.data.preferences.ThemeMode
 import ir.courseplanner.app.data.preferences.TimetableDensity
@@ -47,6 +52,8 @@ import ir.courseplanner.app.engine.AttendanceOverview
 import ir.courseplanner.app.engine.BlockedSlot
 import ir.courseplanner.app.engine.CourseConstraintRemoval
 import ir.courseplanner.app.engine.CourseSuggestionRanker
+import ir.courseplanner.app.engine.ExamCenterEngine
+import ir.courseplanner.app.engine.ExamWithCourse
 import ir.courseplanner.app.engine.OptimizationPreference
 import ir.courseplanner.app.engine.PlannerConstraints
 import ir.courseplanner.app.engine.ScheduleDiagnosis
@@ -69,6 +76,9 @@ import ir.courseplanner.app.ui.presentation.documents.DocumentsEvent
 import ir.courseplanner.app.ui.presentation.documents.DocumentsUiState
 import ir.courseplanner.app.ui.presentation.endterm.EndTermEvent
 import ir.courseplanner.app.ui.presentation.endterm.EndTermScreenUiState
+import ir.courseplanner.app.ui.presentation.exams.ExamFormState
+import ir.courseplanner.app.ui.presentation.exams.ExamsEvent
+import ir.courseplanner.app.ui.presentation.exams.ExamsUiState
 import ir.courseplanner.app.ui.presentation.home.HomeEvent
 import ir.courseplanner.app.ui.presentation.home.HomeUiState
 import ir.courseplanner.app.ui.presentation.passedcourses.PassedCoursesEvent
@@ -91,6 +101,7 @@ import ir.courseplanner.app.update.UpdateFailure
 import ir.courseplanner.app.update.UpdatePromptGate
 import ir.courseplanner.app.util.EpochTime
 import ir.courseplanner.app.util.JalaliDate
+import ir.courseplanner.app.util.JalaliYmd
 import ir.courseplanner.app.widget.ScheduleWidgetUpdater
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -117,6 +128,9 @@ enum class AppDestination {
     HOME,
     COURSES,
     SCHEDULE,
+    /** Bottom-nav tab: exam management center (dates, countdowns, calendar, reminders). */
+    EXAMS,
+    /** Sub-screen opened from course details: the documents/syllabus library. */
     DOCUMENTS,
     SETTINGS,
     /** Sub-screen of Courses: smart discovery + add course (not a bottom-nav tab). */
@@ -137,6 +151,13 @@ data class ManualSessionInput(
     val endTime: String = "10:00",
     val location: String = "",
     val weekType: WeekType = WeekType.EVERY_WEEK
+)
+
+private data class ReminderSyncInputs(
+    val sections: List<SectionWithDetails>,
+    val exams: List<ExamWithCourse>,
+    val activeCourses: List<Course>,
+    val preferences: UserPreferences
 )
 
 /**
@@ -258,6 +279,11 @@ class CoursePlannerViewModel @Inject constructor(
     private val apkInspector: ApkInspector = ApkInspector()
 ) : AndroidViewModel(application) {
 
+    /** Test hook to pin "now" for deterministic exam countdowns; null = real clock. */
+    internal var examNowMillisOverride: Long? = null
+
+    private fun nowMillis(): Long = examNowMillisOverride ?: System.currentTimeMillis()
+
     val userPreferences: StateFlow<UserPreferences> = preferencesManager.preferences
 
     // User-defined planner constraints (persisted in Room, normalized).
@@ -309,11 +335,29 @@ class CoursePlannerViewModel @Inject constructor(
         viewModelScope.launch {
             combine(
                 repository.enrolledSections,
+                repository.exams,
+                repository.allCourses,
                 preferencesManager.preferences
-            ) { sections, preferences -> sections to preferences }
+            ) { sections, exams, courses, preferences ->
+                val courseById = courses.associateBy { it.id }
+                val examItems = exams.mapNotNull { exam ->
+                    courseById[exam.courseId]?.let { course -> ExamWithCourse(exam, course) }
+                }
+                ReminderSyncInputs(
+                    sections = sections,
+                    exams = examItems,
+                    activeCourses = courses.filter { !it.isArchived },
+                    preferences = preferences
+                )
+            }
                 .distinctUntilChanged()
-                .collect { (sections, preferences) ->
-                    syncRemindersAndWidgets(sections, preferences)
+                .collect { inputs ->
+                    syncRemindersAndWidgets(
+                        inputs.sections,
+                        inputs.exams,
+                        inputs.activeCourses,
+                        inputs.preferences
+                    )
                 }
         }
         viewModelScope.launch {
@@ -331,12 +375,20 @@ class CoursePlannerViewModel @Inject constructor(
 
     private suspend fun syncRemindersAndWidgets(
         sections: List<SectionWithDetails>,
+        exams: List<ExamWithCourse>,
+        activeCourses: List<Course>,
         preferences: UserPreferences
     ) {
         val app = getApplication<Application>()
         withContext(Dispatchers.IO) {
             try {
-                ReminderScheduler.syncWith(app, sections, preferences)
+                ReminderScheduler.syncWith(
+                    app,
+                    sections,
+                    preferences,
+                    exams = exams,
+                    activeCourses = activeCourses
+                )
                 ScheduleWidgetUpdater.updateAllWith(app, sections, preferences)
             } catch (e: Exception) {
                 android.util.Log.e("CoursePlannerVM", "Background sync failed", e)
@@ -352,7 +404,18 @@ class CoursePlannerViewModel @Inject constructor(
                 try {
                     val preferences = preferencesManager.currentPreferences()
                     val sections = repository.getEnrolledSectionsOnce()
-                    ReminderScheduler.syncWith(app, sections, preferences)
+                    val allCourses = repository.getAllCoursesOnce()
+                    val courseById = allCourses.associateBy { it.id }
+                    val exams = repository.getExamsOnce().mapNotNull { exam ->
+                        courseById[exam.courseId]?.let { course -> ExamWithCourse(exam, course) }
+                    }
+                    ReminderScheduler.syncWith(
+                        app,
+                        sections,
+                        preferences,
+                        exams = exams,
+                        activeCourses = allCourses.filter { !it.isArchived }
+                    )
                     ScheduleWidgetUpdater.updateAllWith(app, sections, preferences)
                 } catch (e: Exception) {
                     android.util.Log.e("CoursePlannerVM", "Schedule refresh failed", e)
@@ -4079,6 +4142,14 @@ class CoursePlannerViewModel @Inject constructor(
             is SettingsEvent.SetAbsenceLimit -> setAbsenceLimit(event.limit)
             is SettingsEvent.SetNotificationsEnabled -> setNotificationsEnabled(event.enabled)
             is SettingsEvent.SetReminderLeadMinutes -> setReminderLeadMinutes(event.minutes)
+            is SettingsEvent.SetExamReminder7Days ->
+                preferencesManager.setExamReminder7DaysEnabled(event.enabled)
+            is SettingsEvent.SetExamReminder3Days ->
+                preferencesManager.setExamReminder3DaysEnabled(event.enabled)
+            is SettingsEvent.SetExamReminder1Day ->
+                preferencesManager.setExamReminder1DayEnabled(event.enabled)
+            is SettingsEvent.SetExamRegistrationReminderEnabled ->
+                preferencesManager.setExamRegistrationReminderEnabled(event.enabled)
             is SettingsEvent.SetStudentProfile ->
                 setStudentProfile(event.name, event.major, event.semester)
             is SettingsEvent.SetCreditTarget -> setCreditTarget(event.target)
@@ -4097,6 +4168,408 @@ class CoursePlannerViewModel @Inject constructor(
             SettingsEvent.ResetPreferences -> resetPreferencesToDefaults()
             is SettingsEvent.DeleteSelectedData -> deleteSelectedData(event.selection)
             SettingsEvent.DismissUserMessage -> dismissUserMessage()
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Exam management center
+    // ---------------------------------------------------------------------
+
+    private val _examForm = MutableStateFlow<ExamFormState?>(null)
+    private val _examDetailsId = MutableStateFlow<Long?>(null)
+    private val _examDeleteConfirmId = MutableStateFlow<Long?>(null)
+    private val _examCalendarMonth = MutableStateFlow<JalaliYmd?>(null)
+    private val _examSelectedDate = MutableStateFlow<Long?>(null)
+    private val _showExamReminderSettings = MutableStateFlow(false)
+
+    private data class ExamDataSlice(
+        val exams: List<ExamWithCourse>,
+        val activeCourses: List<Course>,
+        val preferences: UserPreferences,
+        val todayEpochDay: Long
+    )
+
+    private data class ExamUiBase(
+        val form: ExamFormState?,
+        val detailsExamId: Long?,
+        val deleteConfirmExamId: Long?
+    )
+
+    private data class ExamUiSlice(
+        val form: ExamFormState?,
+        val detailsExamId: Long?,
+        val deleteConfirmExamId: Long?,
+        val calendarMonth: JalaliYmd?,
+        val selectedDate: Long?,
+        val showReminderSettings: Boolean
+    )
+
+    private val examDataSlice = combine(
+        repository.exams,
+        allCourses,
+        userPreferences,
+        dashboardTick
+    ) { exams, courses, preferences, _ ->
+        val today = EpochTime.clockAt(nowMillis()).epochDay
+        val courseById = courses.associateBy { it.id }
+        val items = exams.mapNotNull { exam ->
+            courseById[exam.courseId]?.let { course -> ExamWithCourse(exam, course) }
+        }
+        ExamDataSlice(
+            exams = items,
+            activeCourses = courses.filter { !it.isArchived }.sortedBy { it.code },
+            preferences = preferences,
+            todayEpochDay = today
+        )
+    }
+
+    private val examUiBase = combine(
+        _examForm,
+        _examDetailsId,
+        _examDeleteConfirmId
+    ) { form, detailsId, deleteId ->
+        ExamUiBase(form, detailsId, deleteId)
+    }
+
+    private val examUiSlice = combine(
+        examUiBase,
+        _examCalendarMonth,
+        _examSelectedDate,
+        _showExamReminderSettings
+    ) { base, calendarMonth, selectedDate, showSettings ->
+        ExamUiSlice(
+            form = base.form,
+            detailsExamId = base.detailsExamId,
+            deleteConfirmExamId = base.deleteConfirmExamId,
+            calendarMonth = calendarMonth,
+            selectedDate = selectedDate,
+            showReminderSettings = showSettings
+        )
+    }
+
+    val examsUiState: StateFlow<ExamsUiState> = combine(
+        examDataSlice,
+        examUiSlice
+    ) { data, ui ->
+        val todayYm = ExamCenterEngine.currentYearMonth(data.todayEpochDay)
+        val ym = ui.calendarMonth ?: todayYm
+        ExamsUiState(
+            exams = data.exams,
+            activeCourses = data.activeCourses,
+            preferences = data.preferences,
+            todayEpochDay = data.todayEpochDay,
+            viewMode = data.preferences.examViewMode,
+            calendarYear = ym.year,
+            calendarMonth = ym.month,
+            selectedDateEpochDay = ui.selectedDate,
+            form = ui.form,
+            detailsExamId = ui.detailsExamId,
+            deleteConfirmExamId = ui.deleteConfirmExamId,
+            showReminderSettings = ui.showReminderSettings
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        initialExamsUiState()
+    )
+
+    private fun initialExamsUiState(): ExamsUiState {
+        val today = EpochTime.clockAt(nowMillis()).epochDay
+        val ym = ExamCenterEngine.currentYearMonth(today)
+        val prefs = userPreferences.value
+        return ExamsUiState(
+            preferences = prefs,
+            todayEpochDay = today,
+            viewMode = prefs.examViewMode,
+            calendarYear = ym.year,
+            calendarMonth = ym.month
+        )
+    }
+
+    fun onExamsEvent(event: ExamsEvent) {
+        when (event) {
+            is ExamsEvent.Navigate -> navigateTo(event.destination)
+            is ExamsEvent.SelectViewMode -> {
+                val mode = if (event.mode == EXAM_VIEW_MODE_LIST) {
+                    EXAM_VIEW_MODE_LIST
+                } else {
+                    EXAM_VIEW_MODE_CALENDAR
+                }
+                preferencesManager.setExamViewMode(mode)
+            }
+            ExamsEvent.PreviousMonth -> shiftExamCalendarMonth(-1)
+            ExamsEvent.NextMonth -> shiftExamCalendarMonth(1)
+            ExamsEvent.GoToToday -> {
+                _examCalendarMonth.value = null
+                _examSelectedDate.value = EpochTime.clockAt(nowMillis()).epochDay
+            }
+            is ExamsEvent.SelectDate -> _examSelectedDate.value = event.epochDay
+            ExamsEvent.OpenAddExam -> openExamForm(examId = null, courseId = null)
+            is ExamsEvent.OpenAddExamForCourse ->
+                openExamForm(examId = null, courseId = event.courseId)
+            is ExamsEvent.OpenEditExam -> {
+                val exam = examsUiState.value.exams
+                    .firstOrNull { it.exam.id == event.examId }?.exam
+                if (exam != null) openExamForm(examId = exam.id, courseId = exam.courseId)
+            }
+            ExamsEvent.CloseExamForm -> {
+                if (_examForm.value?.isSaving != true) _examForm.value = null
+            }
+            is ExamsEvent.UpdateFormCourse -> updateExamForm {
+                it.copy(courseId = event.courseId, courseError = null, generalError = null)
+            }
+            is ExamsEvent.UpdateFormType -> updateExamForm {
+                it.copy(examType = event.examType, generalError = null)
+            }
+            is ExamsEvent.UpdateFormDate -> updateExamForm {
+                it.copy(examDate = event.examDate, dateError = null, generalError = null)
+            }
+            is ExamsEvent.UpdateFormTime -> updateExamForm {
+                it.copy(examTime = event.examTime, timeError = null)
+            }
+            is ExamsEvent.UpdateFormLocation -> updateExamForm {
+                it.copy(location = event.location)
+            }
+            is ExamsEvent.UpdateFormNotes -> updateExamForm {
+                it.copy(notes = event.notes)
+            }
+            is ExamsEvent.ToggleFormReminder -> updateExamForm {
+                it.withReminder(event.daysBefore, !it.reminderEnabled(event.daysBefore))
+            }
+            ExamsEvent.SubmitExamForm -> submitExamForm()
+            is ExamsEvent.OpenExamDetails -> {
+                _examForm.value = null
+                _examDetailsId.value = event.examId
+            }
+            ExamsEvent.CloseExamDetails -> _examDetailsId.value = null
+            is ExamsEvent.RequestDeleteExam -> _examDeleteConfirmId.value = event.examId
+            ExamsEvent.CancelDeleteExam -> _examDeleteConfirmId.value = null
+            ExamsEvent.ConfirmDeleteExam -> confirmDeleteExam()
+            is ExamsEvent.SetExamReminder -> setExamReminder(
+                examId = event.examId,
+                daysBefore = event.daysBefore,
+                enabled = event.enabled
+            )
+            is ExamsEvent.DisableAllExamReminders ->
+                disableAllExamReminders(event.examId)
+            is ExamsEvent.DismissRegistrationReminder -> {
+                if (event.stage == 2) {
+                    preferencesManager.dismissExamRegistrationReminder(2)
+                } else {
+                    preferencesManager.dismissExamRegistrationReminder(1)
+                }
+            }
+            ExamsEvent.OpenReminderSettings -> _showExamReminderSettings.value = true
+            ExamsEvent.CloseReminderSettings -> _showExamReminderSettings.value = false
+            is ExamsEvent.SetNotificationsEnabled -> setNotificationsEnabled(event.enabled)
+            is ExamsEvent.SetExamReminder7Days ->
+                preferencesManager.setExamReminder7DaysEnabled(event.enabled)
+            is ExamsEvent.SetExamReminder3Days ->
+                preferencesManager.setExamReminder3DaysEnabled(event.enabled)
+            is ExamsEvent.SetExamReminder1Day ->
+                preferencesManager.setExamReminder1DayEnabled(event.enabled)
+            is ExamsEvent.SetExamRegistrationReminderEnabled ->
+                preferencesManager.setExamRegistrationReminderEnabled(event.enabled)
+        }
+    }
+
+    private fun updateExamForm(transform: (ExamFormState) -> ExamFormState) {
+        val current = _examForm.value ?: return
+        _examForm.value = transform(current)
+    }
+
+    private fun shiftExamCalendarMonth(delta: Int) {
+        val state = examsUiState.value
+        val shifted = ExamCenterEngine.shiftMonth(
+            state.calendarYear,
+            state.calendarMonth,
+            delta
+        )
+        _examCalendarMonth.value = shifted
+        _examSelectedDate.value = null
+    }
+
+    private fun openExamForm(examId: Long?, courseId: Long?) {
+        _examDetailsId.value = null
+        _examDeleteConfirmId.value = null
+        if (examId == null) {
+            _examForm.value = ExamFormState(courseId = courseId)
+            return
+        }
+        val exam = examsUiState.value.exams.firstOrNull { it.exam.id == examId }?.exam ?: return
+        _examForm.value = ExamFormState(
+            examId = exam.id,
+            courseId = exam.courseId,
+            examType = exam.examType,
+            examDate = JalaliDate.fromEpochDay(exam.examDateEpochDay)?.let {
+                JalaliDate.toFaDigits(JalaliDate.format(it.year, it.month, it.day))
+            }.orEmpty(),
+            examTime = exam.examTime,
+            location = exam.location,
+            notes = exam.notes,
+            remind7Days = exam.remind7Days,
+            remind3Days = exam.remind3Days,
+            remind1Day = exam.remind1Day
+        )
+    }
+
+    private fun submitExamForm() {
+        val form = _examForm.value ?: return
+        if (form.isSaving) return
+
+        val courseError = if (form.courseId == null) {
+            "لطفاً درس امتحان را انتخاب کنید."
+        } else {
+            null
+        }
+        val parsedDate = JalaliDate.parse(form.examDate)
+        val examDateEpochDay = parsedDate?.let {
+            JalaliDate.toEpochDay(it.year, it.month, it.day)
+        }
+        val dateError = if (examDateEpochDay == null) {
+            "تاریخ امتحان را به‌صورت صحیح (مثلاً ۱۴۰۴/۰۷/۰۵) وارد کنید."
+        } else {
+            null
+        }
+        val normalizedTime = ExamCenterEngine.normalizeTime(form.examTime)
+        val timeError = if (form.examTime.isNotBlank() && normalizedTime.isEmpty()) {
+            "ساعت امتحان باید به‌صورت ۲۴ ساعته باشد (مثلاً ۰۹:۳۰)."
+        } else {
+            null
+        }
+        if (courseError != null || dateError != null || timeError != null) {
+            _examForm.value = form.copy(
+                courseError = courseError,
+                dateError = dateError,
+                timeError = timeError,
+                generalError = null
+            )
+            return
+        }
+
+        val courseId = form.courseId!!
+        val examDay = examDateEpochDay!!
+        _examForm.value = form.copy(
+            courseError = null,
+            dateError = null,
+            timeError = null,
+            generalError = null,
+            isSaving = true
+        )
+        viewModelScope.launch {
+            try {
+                val existing = repository.getExamsOnce()
+                if (ExamCenterEngine.isDuplicate(
+                        exams = existing,
+                        courseId = courseId,
+                        examType = form.examType,
+                        examDateEpochDay = examDay,
+                        excludingId = form.examId ?: 0L
+                    )
+                ) {
+                    _examForm.value = form.copy(
+                        generalError = "این امتحان قبلاً ثبت شده است؛ نوع یا تاریخ را تغییر دهید."
+                    )
+                    return@launch
+                }
+                if (form.examId == null) {
+                    repository.addExam(
+                        courseId = courseId,
+                        examType = form.examType,
+                        examDateEpochDay = examDay,
+                        examTime = normalizedTime,
+                        location = form.location,
+                        notes = form.notes,
+                        remind7Days = form.remind7Days,
+                        remind3Days = form.remind3Days,
+                        remind1Day = form.remind1Day
+                    )
+                    showInfo("امتحان با موفقیت ثبت شد.")
+                } else {
+                    repository.updateExam(
+                        examId = form.examId,
+                        courseId = courseId,
+                        examType = form.examType,
+                        examDateEpochDay = examDay,
+                        examTime = normalizedTime,
+                        location = form.location,
+                        notes = form.notes,
+                        remind7Days = form.remind7Days,
+                        remind3Days = form.remind3Days,
+                        remind1Day = form.remind1Day
+                    )
+                    showInfo("تغییرات امتحان ذخیره شد.")
+                }
+                _examForm.value = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IllegalArgumentException) {
+                _examForm.value = form.copy(
+                    generalError = e.message ?: "اطلاعات امتحان معتبر نیست."
+                )
+            } catch (e: Exception) {
+                android.util.Log.e("CoursePlannerVM", "Saving exam failed", e)
+                _examForm.value = form.copy(
+                    generalError = "ذخیرهٔ امتحان ناموفق بود؛ لطفاً دوباره تلاش کنید."
+                )
+            }
+        }
+    }
+
+    private fun confirmDeleteExam() {
+        val examId = _examDeleteConfirmId.value ?: return
+        _examDeleteConfirmId.value = null
+        viewModelScope.launch {
+            try {
+                repository.deleteExam(examId)
+                if (_examDetailsId.value == examId) _examDetailsId.value = null
+                showInfo("امتحان حذف شد.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("CoursePlannerVM", "Deleting exam failed", e)
+                showError("حذف امتحان ناموفق بود؛ لطفاً دوباره تلاش کنید.")
+            }
+        }
+    }
+
+    private fun setExamReminder(examId: Long, daysBefore: Int, enabled: Boolean) {
+        viewModelScope.launch {
+            try {
+                val exam = repository.getExamsOnce().firstOrNull { it.id == examId } ?: return@launch
+                val remind7 = if (daysBefore == 7) enabled else exam.remind7Days
+                val remind3 = if (daysBefore == 3) enabled else exam.remind3Days
+                val remind1 = if (daysBefore == 1) enabled else exam.remind1Day
+                repository.updateExamReminderFlags(
+                    examId = exam.id,
+                    remind7Days = remind7,
+                    remind3Days = remind3,
+                    remind1Day = remind1
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("CoursePlannerVM", "Updating exam reminder failed", e)
+                showError("تغییر یادآوری امتحان ناموفق بود؛ لطفاً دوباره تلاش کنید.")
+            }
+        }
+    }
+
+    private fun disableAllExamReminders(examId: Long) {
+        viewModelScope.launch {
+            try {
+                repository.updateExamReminderFlags(
+                    examId = examId,
+                    remind7Days = false,
+                    remind3Days = false,
+                    remind1Day = false
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("CoursePlannerVM", "Disabling exam reminders failed", e)
+                showError("غیرفعال‌سازی یادآوری‌های امتحان ناموفق بود.")
+            }
         }
     }
 

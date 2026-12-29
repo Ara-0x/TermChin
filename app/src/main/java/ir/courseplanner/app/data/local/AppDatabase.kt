@@ -17,10 +17,14 @@ import ir.courseplanner.app.data.model.ClassSession
 import ir.courseplanner.app.data.model.Course
 import ir.courseplanner.app.data.model.CourseDocument
 import ir.courseplanner.app.data.model.CourseSection
+import ir.courseplanner.app.data.model.Exam
+import ir.courseplanner.app.data.model.ExamType
 import ir.courseplanner.app.data.model.PassedCourse
+import ir.courseplanner.app.engine.ExamCenterEngine
+import ir.courseplanner.app.util.JalaliDate
 
 /** Single source of truth for the Room schema version (used by backup manifests too). */
-const val APP_DATABASE_VERSION = 9
+const val APP_DATABASE_VERSION = 10
 
 @Database(
     entities = [
@@ -35,7 +39,8 @@ const val APP_DATABASE_VERSION = 9
         AcademicTerm::class,
         ArchivedCourse::class,
         ArchivedClassSession::class,
-        PlannerConstraintsEntity::class
+        PlannerConstraintsEntity::class,
+        Exam::class
     ],
     version = APP_DATABASE_VERSION
 )
@@ -50,6 +55,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun attendancePolicyDao(): AttendancePolicyDao
     abstract fun academicTermDao(): AcademicTermDao
     abstract fun plannerConstraintDao(): PlannerConstraintDao
+    abstract fun examDao(): ExamDao
 
     companion object {
         @Volatile
@@ -275,13 +281,91 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v10 adds the dedicated exam management center. Purely additive:
+         * one new `exams` table with a CASCADE foreign key to `courses`.
+         * Every existing table, row, document, archive and legacy section
+         * exam field is preserved. Existing legacy section exam dates (on
+         * active courses) are copied into `exams` rows where parseable so the
+         * student sees their previously entered dates in the new page; the
+         * legacy fields stay untouched for the timetable and old features.
+         */
+        private val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `exams` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`courseId` INTEGER NOT NULL, " +
+                        "`examType` TEXT NOT NULL, " +
+                        "`examDateEpochDay` INTEGER NOT NULL, " +
+                        "`examTime` TEXT NOT NULL, " +
+                        "`location` TEXT NOT NULL, " +
+                        "`notes` TEXT NOT NULL, " +
+                        "`remind7Days` INTEGER NOT NULL, " +
+                        "`remind3Days` INTEGER NOT NULL, " +
+                        "`remind1Day` INTEGER NOT NULL, " +
+                        "`createdAt` INTEGER NOT NULL, " +
+                        "`updatedAt` INTEGER NOT NULL, " +
+                        "FOREIGN KEY(`courseId`) REFERENCES `courses`(`id`) " +
+                        "ON UPDATE NO ACTION ON DELETE CASCADE )"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_exams_courseId` " +
+                        "ON `exams` (`courseId`)"
+                )
+
+                // Seed from legacy section exam dates. Enrolled groups win
+                // when a course has several sections with dates; the same
+                // course/date pair is inserted only once.
+                val seen = mutableSetOf<Pair<Long, Long>>()
+                val now = System.currentTimeMillis()
+                db.query(
+                    "SELECT s.courseId AS courseId, s.examDate AS examDate, " +
+                        "s.examStartTime AS examStartTime " +
+                        "FROM course_sections s " +
+                        "INNER JOIN courses c ON c.id = s.courseId " +
+                        "WHERE c.isArchived = 0 AND TRIM(s.examDate) <> '' " +
+                        "ORDER BY s.isEnrolled DESC, s.id ASC"
+                ).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val courseId = cursor.getLong(0)
+                        val rawDate = cursor.getString(1).orEmpty()
+                        val rawTime = ExamCenterEngine.normalizeTime(cursor.getString(2).orEmpty())
+                        val parsed = JalaliDate.parse(rawDate) ?: continue
+                        val epochDay = JalaliDate.toEpochDay(
+                            parsed.year,
+                            parsed.month,
+                            parsed.day
+                        ) ?: continue
+                        if (!seen.add(courseId to epochDay)) continue
+                        db.execSQL(
+                            "INSERT INTO `exams` " +
+                                "(`courseId`, `examType`, `examDateEpochDay`, `examTime`, " +
+                                "`location`, `notes`, `remind7Days`, `remind3Days`, " +
+                                "`remind1Day`, `createdAt`, `updatedAt`) " +
+                                "VALUES (?, ?, ?, ?, '', '', 1, 1, 1, ?, ?)",
+                            arrayOf<Any>(
+                                courseId,
+                                ExamType.FINAL.name,
+                                epochDay,
+                                rawTime,
+                                now,
+                                now
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
         val ALL_MIGRATIONS = arrayOf(
             MIGRATION_3_4,
             MIGRATION_4_5,
             MIGRATION_5_6,
             MIGRATION_6_7,
             MIGRATION_7_8,
-            MIGRATION_8_9
+            MIGRATION_8_9,
+            MIGRATION_9_10
         )
 
         fun getDatabase(context: Context): AppDatabase {

@@ -14,6 +14,8 @@ import ir.courseplanner.app.data.model.CourseDocument
 import ir.courseplanner.app.data.model.CourseSection
 import ir.courseplanner.app.data.model.CourseWithSections
 import ir.courseplanner.app.data.model.DocumentCategory
+import ir.courseplanner.app.data.model.Exam
+import ir.courseplanner.app.data.model.ExamType
 import ir.courseplanner.app.data.model.PassedCourse
 import ir.courseplanner.app.data.model.SectionWithSessions
 import ir.courseplanner.app.data.model.TermCourseStatus
@@ -315,7 +317,7 @@ class BackupCodecTest {
             databaseVersion = APP_DATABASE_VERSION
         )
         assertEquals(BackupCodec.SCHEMA_VERSION, manifest.schemaVersion)
-        assertEquals(2, BackupCodec.SCHEMA_VERSION)
+        assertEquals(3, BackupCodec.SCHEMA_VERSION)
 
         val result = BackupCodec.read(ByteArrayInputStream(out.toByteArray()))
         assertTrue(result is BackupReadResult.Success)
@@ -354,7 +356,7 @@ class BackupCodecTest {
             appVersion = "2.25.0",
             databaseVersion = APP_DATABASE_VERSION
         )
-        assertEquals(2, BackupCodec.SCHEMA_VERSION)
+        assertEquals(3, BackupCodec.SCHEMA_VERSION)
         val result = BackupCodec.read(ByteArrayInputStream(out.toByteArray()))
         assertTrue("expected success but was $result", result is BackupReadResult.Success)
         val archive = (result as BackupReadResult.Success).archive
@@ -449,7 +451,7 @@ class BackupCodecTest {
     @Test
     fun `backup payload from a newer schema is rejected`() {
         val newer = zipBytes(
-            manifest = """{"format":"termchin-backup","version":1,"schemaVersion":3}"""
+            manifest = """{"format":"termchin-backup","version":1,"schemaVersion":4}"""
         )
         val result = BackupCodec.read(ByteArrayInputStream(newer))
         assertTrue(result is BackupReadResult.Failure)
@@ -607,6 +609,94 @@ class BackupCodecTest {
         val result = BackupCodec.read(ByteArrayInputStream(bytes))
         assertTrue(result is BackupReadResult.Failure)
         assertTrue((result as BackupReadResult.Failure).message.contains("پیوست بدون سند"))
+    }
+
+    @Test
+    fun `schema v3 round trips exams and exam reminder preferences`() {
+        val exams = listOf(
+            Exam(
+                id = 101L,
+                courseId = 10L,
+                examType = ExamType.MIDTERM,
+                examDateEpochDay = 20_050L,
+                examTime = "09:30",
+                location = "سالن ۱",
+                notes = "فصل ۱ تا ۴",
+                remind7Days = false,
+                remind3Days = true,
+                remind1Day = false,
+                createdAt = 1_700_000_000_600L,
+                updatedAt = 1_700_000_000_700L
+            ),
+            Exam(
+                id = 102L,
+                courseId = 10L,
+                examType = ExamType.FINAL,
+                examDateEpochDay = 20_080L,
+                examTime = "",
+                location = "",
+                notes = "",
+                remind7Days = true,
+                remind3Days = true,
+                remind1Day = true
+            )
+        )
+        val prefs = samplePreferences().copy(
+            examReminder7DaysEnabled = false,
+            examReminder3DaysEnabled = true,
+            examReminder1DayEnabled = false,
+            examReminderTimeMinutes = 840,
+            examRegistrationReminderEnabled = false,
+            examRegistrationFirstThresholdPercent = 65,
+            examRegistrationFollowUpThresholdPercent = 85,
+            examRegistrationFirstDismissed = true,
+            examRegistrationFollowUpNotified = true,
+            examViewMode = "list"
+        )
+        val out = ByteArrayOutputStream()
+        val manifest = BackupCodec.write(
+            output = out,
+            data = sampleData().copy(exams = exams),
+            preferences = prefs,
+            appVersion = "2.25.0",
+            databaseVersion = APP_DATABASE_VERSION
+        )
+        assertEquals(3, BackupCodec.SCHEMA_VERSION)
+        assertEquals(2, manifest.counts.exams)
+
+        val result = BackupCodec.read(ByteArrayInputStream(out.toByteArray()))
+        assertTrue("expected success but was $result", result is BackupReadResult.Success)
+        val archive = (result as BackupReadResult.Success).archive
+        assertEquals(3, archive.manifest.schemaVersion)
+        assertEquals(exams, archive.data.exams)
+        assertEquals(2, archive.manifest.counts.exams)
+        assertEquals(prefs, archive.preferences)
+    }
+
+    @Test
+    fun `older schema v2 archive without exams restores empty exams and default exam prefs`() {
+        val legacyV2 = zipBytes(
+            manifest = """{"format":"termchin-backup","version":1,"schemaVersion":2}""",
+            data = """
+                {"courses":[{"id":10,"code":"OLD101","name":"درس قدیمی",
+                "department":"","credits":3,"isSelectedForGeneration":false,"degree":null,"sections":[]}]}
+            """.trimIndent(),
+            preferences = """{"theme":"midnight","notificationsEnabled":true,"absenceLimit":4}"""
+        )
+        val result = BackupCodec.read(ByteArrayInputStream(legacyV2))
+        assertTrue("expected success but was $result", result is BackupReadResult.Success)
+        val archive = (result as BackupReadResult.Success).archive
+        assertEquals(2, archive.manifest.schemaVersion)
+        assertTrue(archive.data.exams.isEmpty())
+        assertTrue(archive.preferences.examReminder7DaysEnabled)
+        assertTrue(archive.preferences.examReminder3DaysEnabled)
+        assertTrue(archive.preferences.examReminder1DayEnabled)
+        assertEquals(12 * 60, archive.preferences.examReminderTimeMinutes)
+        assertTrue(archive.preferences.examRegistrationReminderEnabled)
+        assertEquals(70, archive.preferences.examRegistrationFirstThresholdPercent)
+        assertEquals(80, archive.preferences.examRegistrationFollowUpThresholdPercent)
+        assertFalse(archive.preferences.examRegistrationFirstDismissed)
+        assertEquals("calendar", archive.preferences.examViewMode)
     }
 
     @Test

@@ -3,6 +3,7 @@ package ir.courseplanner.app.data.local
 import androidx.room.TypeConverter
 import ir.courseplanner.app.data.model.AttendanceStatus
 import ir.courseplanner.app.data.model.DocumentCategory
+import ir.courseplanner.app.data.model.ExamType
 import ir.courseplanner.app.data.model.TermCourseStatus
 import ir.courseplanner.app.data.model.WeekType
 
@@ -47,6 +48,16 @@ class Converters {
         } catch (e: Exception) {
             AttendanceStatus.PRESENT
         }
+    }
+
+    @TypeConverter
+    fun fromExamType(value: ExamType?): String {
+        return (value ?: ExamType.FINAL).name
+    }
+
+    @TypeConverter
+    fun toExamType(value: String?): ExamType {
+        return ExamType.fromName(value)
     }
 
     @TypeConverter

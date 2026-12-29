@@ -155,6 +155,7 @@ object TermChinDesign {
     val MicroShape = RoundedCornerShape(MicroRadius)
     val HeroShape = RoundedCornerShape(HeroRadius)
     val PlannerShape = RoundedCornerShape(PlannerRadius)
+    val PrimaryButtonShape = RoundedCornerShape(PrimaryButtonRadius)
     val BottomNavShape = RoundedCornerShape(BottomNavRadius)
     val DayShape = RoundedCornerShape(DayCellRadius)
     val DayCourseShape = RoundedCornerShape(DayCourseRadius)

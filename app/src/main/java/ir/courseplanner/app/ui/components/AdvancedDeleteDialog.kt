@@ -67,7 +67,8 @@ fun AdvancedDeleteDialog(
         catalog = value.catalog && counts.catalogCourses > 0,
         documents = value.documents && counts.documents > 0,
         passedCourses = value.passedCourses && counts.passedCourses > 0,
-        attendance = value.attendance && counts.attendanceRecords > 0
+        attendance = value.attendance && counts.attendanceRecords > 0,
+        exams = value.exams && counts.exams > 0
     )
 
     fun toggle(update: (DataDeletionSelection) -> DataDeletionSelection) {
@@ -151,6 +152,13 @@ fun AdvancedDeleteDialog(
                     checked = selection.attendance,
                     enabled = counts.attendanceRecords > 0,
                     onCheckedChange = { checked -> toggle { it.copy(attendance = checked) } }
+                )
+                DeleteSwitchRow(
+                    title = "امتحان‌ها",
+                    subtitle = "${JalaliDate.toFaDigits(counts.exams)} امتحان ثبت‌شده (شامل تاریخچه)",
+                    checked = selection.exams,
+                    enabled = counts.exams > 0,
+                    onCheckedChange = { checked -> toggle { it.copy(exams = checked) } }
                 )
                 DeleteSwitchRow(
                     title = "تنظیمات و پروفایل",

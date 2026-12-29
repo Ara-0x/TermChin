@@ -20,16 +20,19 @@ data class DataDeletionSelection(
     val passedCourses: Boolean = false,
     /** Attendance history. */
     val attendance: Boolean = false,
+    /** Registered exams (history and upcoming). */
+    val exams: Boolean = false,
     /** Profile/preferences (DataStore): theme, name, semester, limits. */
     val preferences: Boolean = false
 ) {
     val isEmpty: Boolean
         get() = !schedule && !myCourses && !catalog && !documents &&
-            !passedCourses && !attendance && !preferences
+            !passedCourses && !attendance && !exams && !preferences
 
     /** Something in the Room database is being deleted. */
     val touchesDatabase: Boolean
-        get() = schedule || myCourses || catalog || documents || passedCourses || attendance
+        get() = schedule || myCourses || catalog || documents || passedCourses ||
+            attendance || exams
 
     /** Human-readable list used by the confirmation summary. */
     fun summaryFa(): List<String> = buildList {
@@ -39,6 +42,7 @@ data class DataDeletionSelection(
         if (documents) add("همهٔ جزوات و اسناد")
         if (passedCourses) add("دروس پاس‌شده")
         if (attendance) add("سوابق حضور و غیاب")
+        if (exams) add("تاریخ امتحان‌ها و یادآوری‌ها")
         if (preferences) add("تنظیمات و پروفایل (بازگشت به مقادیر پیش‌فرض)")
     }
 
@@ -51,7 +55,8 @@ data class DataDeletionSelection(
             myCourses = true,
             documents = true,
             passedCourses = true,
-            attendance = true
+            attendance = true,
+            exams = true
         )
 
         /** «همه چیز» — including preferences. */
@@ -62,6 +67,7 @@ data class DataDeletionSelection(
             documents = true,
             passedCourses = true,
             attendance = true,
+            exams = true,
             preferences = true
         )
     }
@@ -74,5 +80,6 @@ data class DataCounts(
     val catalogCourses: Int = 0,
     val documents: Int = 0,
     val passedCourses: Int = 0,
-    val attendanceRecords: Int = 0
+    val attendanceRecords: Int = 0,
+    val exams: Int = 0
 )

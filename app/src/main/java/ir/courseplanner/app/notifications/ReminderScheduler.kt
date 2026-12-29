@@ -7,9 +7,11 @@ import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationManagerCompat
 import ir.courseplanner.app.data.local.AppDatabase
+import ir.courseplanner.app.data.model.Course
 import ir.courseplanner.app.data.model.SectionWithDetails
 import ir.courseplanner.app.data.preferences.PreferencesManager
 import ir.courseplanner.app.data.preferences.UserPreferences
+import ir.courseplanner.app.engine.ExamWithCourse
 import java.util.TimeZone
 
 /** Remembers which alarm request codes this app scheduled, so stale ones are cancelled. */
@@ -57,20 +59,28 @@ object ReminderScheduler {
     const val EXTRA_BODY = "extra_body"
     const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
     const val EXTRA_KEY = "extra_key"
+    const val EXTRA_REGISTRATION_STAGE = "extra_registration_stage"
 
     private const val BASE_REQUEST_CODE = 4100
 
-    /** Reads current preferences + enrolled sections off the main thread and resyncs. */
+    /** Reads current preferences + enrolled sections/exams off the main thread and resyncs. */
     suspend fun sync(context: Context) {
         val app = context.applicationContext
         val preferences = PreferencesManager(app).currentPreferences()
-        val sections: List<SectionWithDetails> =
-            if (preferences.notificationsEnabled && preferences.isTermActive) {
-                AppDatabase.getDatabase(app).sectionDao().getEnrolledSectionsOnce()
-            } else {
-                emptyList()
+        var sections: List<SectionWithDetails> = emptyList()
+        var exams: List<ExamWithCourse> = emptyList()
+        var activeCourses: List<Course> = emptyList()
+        if (preferences.notificationsEnabled && preferences.isTermActive) {
+            val db = AppDatabase.getDatabase(app)
+            sections = db.sectionDao().getEnrolledSectionsOnce()
+            val allCourses = db.courseDao().getAllCoursesOnce()
+            activeCourses = allCourses.filter { !it.isArchived }
+            val courseById = allCourses.associateBy { it.id }
+            exams = db.examDao().getAllExamsOnce().mapNotNull { exam ->
+                courseById[exam.courseId]?.let { course -> ExamWithCourse(exam, course) }
             }
-        syncWith(app, sections, preferences)
+        }
+        syncWith(app, sections, preferences, exams = exams, activeCourses = activeCourses)
     }
 
     /**
@@ -83,7 +93,9 @@ object ReminderScheduler {
         sections: List<SectionWithDetails>,
         preferences: UserPreferences,
         nowMillis: Long = System.currentTimeMillis(),
-        tz: TimeZone = TimeZone.getDefault()
+        tz: TimeZone = TimeZone.getDefault(),
+        exams: List<ExamWithCourse> = emptyList(),
+        activeCourses: List<Course> = emptyList()
     ) {
         val app = context.applicationContext
         cancelScheduledAlarms(app)
@@ -91,7 +103,14 @@ object ReminderScheduler {
             NotificationManagerCompat.from(app).cancelAll()
             return
         }
-        val events = ReminderSchedule.reminderEvents(sections, preferences, nowMillis, tz)
+        val events = ReminderSchedule.reminderEvents(
+            sections = sections,
+            preferences = preferences,
+            nowMillis = nowMillis,
+            tz = tz,
+            exams = exams,
+            activeCourses = activeCourses
+        )
         val alarmManager = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
         if (alarmManager == null || events.isEmpty()) {
             ReminderAlarmStore.clear(app)
@@ -107,6 +126,10 @@ object ReminderScheduler {
                 putExtra(EXTRA_BODY, event.body)
                 putExtra(EXTRA_NOTIFICATION_ID, event.notificationId)
                 putExtra(EXTRA_KEY, event.key)
+                if (event.kind == ReminderKind.REGISTRATION) {
+                    val stage = event.key.split(":").getOrNull(1)?.toIntOrNull() ?: 1
+                    putExtra(EXTRA_REGISTRATION_STAGE, stage)
+                }
             }
             val pendingIntent = PendingIntent.getBroadcast(
                 app,

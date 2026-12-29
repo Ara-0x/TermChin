@@ -208,7 +208,7 @@ internal fun DocumentsContent(
                     .fillMaxWidth()
                     .padding(start = 16.dp, end = 16.dp, top = 8.dp)
             ) {
-                PageHeader(
+                TermPageHeader(
                     title = "جزوات و اسناد",
                     subtitle = buildString {
                         append("${JalaliDate.toFaDigits(filteredDocs.size)} سند")
@@ -217,6 +217,9 @@ internal fun DocumentsContent(
                             append(" • ${JalaliDate.toFaDigits(docCourseCount)} درس")
                         }
                     },
+                    onBack = { onEvent(DocumentsEvent.Navigate(AppDestination.COURSES)) },
+                    backDescription = "بازگشت به دروس",
+                    backTestTag = "documents_back_button",
                     trailing = {
                         BookmarkFilterChip(
                             selected = onlyBookmarked,

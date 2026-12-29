@@ -16,6 +16,8 @@ import ir.courseplanner.app.data.model.CourseDocument
 import ir.courseplanner.app.data.model.CourseSection
 import ir.courseplanner.app.data.model.CourseWithSections
 import ir.courseplanner.app.data.model.DocumentCategory
+import ir.courseplanner.app.data.model.Exam
+import ir.courseplanner.app.data.model.ExamType
 import ir.courseplanner.app.data.model.PassedCourse
 import ir.courseplanner.app.data.model.SectionWithSessions
 import ir.courseplanner.app.data.model.TermCourseStatus
@@ -24,6 +26,12 @@ import ir.courseplanner.app.data.preferences.AppColorTheme
 import ir.courseplanner.app.data.preferences.ThemeMode
 import ir.courseplanner.app.data.preferences.TimetableDensity
 import ir.courseplanner.app.data.preferences.UserPreferences
+import ir.courseplanner.app.data.preferences.DEFAULT_EXAM_REMINDER_TIME_MINUTES
+import ir.courseplanner.app.data.preferences.DEFAULT_EXAM_REGISTRATION_FIRST_THRESHOLD_PERCENT
+import ir.courseplanner.app.data.preferences.DEFAULT_EXAM_REGISTRATION_FOLLOW_UP_THRESHOLD_PERCENT
+import ir.courseplanner.app.data.preferences.normalizeExamRegistrationThreshold
+import ir.courseplanner.app.data.preferences.normalizeExamViewMode
+import ir.courseplanner.app.data.preferences.normalizeMinutesOfDay
 import ir.courseplanner.app.data.preferences.normalizeReminderLeadMinutes
 import ir.courseplanner.app.data.preferences.normalizeSemesterWeeks
 import ir.courseplanner.app.engine.PlannerConstraints
@@ -58,10 +66,11 @@ object BackupCodec {
 
     /**
      * Payload schema version (separate from the archive container [VERSION]):
-     * 1 = tables + preferences; 2 adds `plannerConstraints` to data.json.
-     * Older archives without the key still parse with empty constraints.
+     * 1 = tables + preferences; 2 adds `plannerConstraints` to data.json;
+     * 3 adds `exams` and the exam reminder preferences. Older archives without
+     * those keys still parse with empty exams/default preferences.
      */
-    const val SCHEMA_VERSION = 2
+    const val SCHEMA_VERSION = 3
 
     const val MANIFEST_ENTRY = "manifest.json"
     const val DATA_ENTRY = "data.json"
@@ -277,6 +286,7 @@ object BackupCodec {
         counts.put("attendanceRecords", manifest.counts.attendanceRecords)
         counts.put("academicTerms", manifest.counts.academicTerms)
         counts.put("archivedCourses", manifest.counts.archivedCourses)
+        counts.put("exams", manifest.counts.exams)
         root.put("counts", counts)
         return root
     }
@@ -338,7 +348,8 @@ object BackupCodec {
             passedCourses = data.passedCourses.size,
             attendanceRecords = data.attendanceRecords.size,
             academicTerms = data.academicTerms.size,
-            archivedCourses = archivedCourses
+            archivedCourses = archivedCourses,
+            exams = data.exams.size
         )
     }
 
@@ -524,6 +535,25 @@ object BackupCodec {
             termsArray.put(tObj)
         }
         root.put("academicTerms", termsArray)
+
+        val examsArray = JSONArray()
+        for (exam in data.exams) {
+            val eObj = JSONObject()
+            eObj.put("id", exam.id)
+            eObj.put("courseId", exam.courseId)
+            eObj.put("examType", exam.examType.name)
+            eObj.put("examDateEpochDay", exam.examDateEpochDay)
+            eObj.put("examTime", exam.examTime)
+            eObj.put("location", exam.location)
+            eObj.put("notes", exam.notes)
+            eObj.put("remind7Days", exam.remind7Days)
+            eObj.put("remind3Days", exam.remind3Days)
+            eObj.put("remind1Day", exam.remind1Day)
+            eObj.put("createdAt", exam.createdAt)
+            eObj.put("updatedAt", exam.updatedAt)
+            examsArray.put(eObj)
+        }
+        root.put("exams", examsArray)
         root.put("plannerConstraints", PlannerConstraintsJson.toJson(data.plannerConstraints))
         return root
     }
@@ -772,6 +802,41 @@ object BackupCodec {
             )
         }
 
+        val exams = mutableListOf<Exam>()
+        val examIds = mutableSetOf<Long>()
+        val examsArray = root.arrayOrEmpty("exams")
+        for (i in 0 until examsArray.length()) {
+            val eObj = examsArray.objectAt(i, "امتحان‌ها")
+            val id = eObj.requirePositiveId("id", "امتحان ردیف ${i + 1}")
+            if (!examIds.add(id)) {
+                throw BackupFormatException("شناسهٔ امتحان تکراری در پشتیبان: $id")
+            }
+            val courseId = eObj.optLong("courseId", 0L)
+            if (courseId !in courseIds) {
+                throw BackupFormatException("امتحان به درسی اشاره دارد که در پشتیبان نیست.")
+            }
+            val examDate = eObj.optLong("examDateEpochDay", 0L)
+            if (examDate <= 0L) {
+                throw BackupFormatException("تاریخ یکی از امتحان‌های پشتیبان نامعتبر است.")
+            }
+            exams.add(
+                Exam(
+                    id = id,
+                    courseId = courseId,
+                    examType = eObj.parseEnum("examType", "نوع امتحان", ExamType.FINAL),
+                    examDateEpochDay = examDate,
+                    examTime = eObj.optStringOrEmpty("examTime"),
+                    location = eObj.optStringOrEmpty("location"),
+                    notes = eObj.optStringOrEmpty("notes"),
+                    remind7Days = eObj.optBoolean("remind7Days", true),
+                    remind3Days = eObj.optBoolean("remind3Days", true),
+                    remind1Day = eObj.optBoolean("remind1Day", true),
+                    createdAt = eObj.optLong("createdAt", 0L),
+                    updatedAt = eObj.optLong("updatedAt", 0L)
+                )
+            )
+        }
+
         val plannerConstraints = if (root.has("plannerConstraints") && !root.isNull("plannerConstraints")) {
             val constraintsObj = root.optJSONObject("plannerConstraints")
                 ?: throw BackupFormatException("ساختار فایل پشتیبان نامعتبر است: فیلد «plannerConstraints» باید شیء باشد.")
@@ -790,7 +855,8 @@ object BackupCodec {
             attendanceSessionStates = attendanceSessionStates,
             attendancePolicies = attendancePolicies,
             academicTerms = academicTerms,
-            plannerConstraints = plannerConstraints
+            plannerConstraints = plannerConstraints,
+            exams = exams
         )
     }
 
@@ -817,6 +883,24 @@ object BackupCodec {
         root.put("isTermActive", preferences.isTermActive)
         root.put("notificationsEnabled", preferences.notificationsEnabled)
         root.put("reminderLeadMinutes", preferences.reminderLeadMinutes)
+        root.put("examReminder7DaysEnabled", preferences.examReminder7DaysEnabled)
+        root.put("examReminder3DaysEnabled", preferences.examReminder3DaysEnabled)
+        root.put("examReminder1DayEnabled", preferences.examReminder1DayEnabled)
+        root.put("examReminderTimeMinutes", preferences.examReminderTimeMinutes)
+        root.put("examRegistrationReminderEnabled", preferences.examRegistrationReminderEnabled)
+        root.put(
+            "examRegistrationFirstThresholdPercent",
+            preferences.examRegistrationFirstThresholdPercent
+        )
+        root.put(
+            "examRegistrationFollowUpThresholdPercent",
+            preferences.examRegistrationFollowUpThresholdPercent
+        )
+        root.put("examRegistrationFirstDismissed", preferences.examRegistrationFirstDismissed)
+        root.put("examRegistrationFirstNotified", preferences.examRegistrationFirstNotified)
+        root.put("examRegistrationFollowUpDismissed", preferences.examRegistrationFollowUpDismissed)
+        root.put("examRegistrationFollowUpNotified", preferences.examRegistrationFollowUpNotified)
+        root.put("examViewMode", preferences.examViewMode)
         return root
     }
 
@@ -849,6 +933,59 @@ object BackupCodec {
             ),
             reminderLeadMinutes = normalizeReminderLeadMinutes(
                 root.optInt("reminderLeadMinutes", defaults.reminderLeadMinutes)
+            ),
+            examReminder7DaysEnabled = root.optBoolean(
+                "examReminder7DaysEnabled",
+                defaults.examReminder7DaysEnabled
+            ),
+            examReminder3DaysEnabled = root.optBoolean(
+                "examReminder3DaysEnabled",
+                defaults.examReminder3DaysEnabled
+            ),
+            examReminder1DayEnabled = root.optBoolean(
+                "examReminder1DayEnabled",
+                defaults.examReminder1DayEnabled
+            ),
+            examReminderTimeMinutes = normalizeMinutesOfDay(
+                root.optInt("examReminderTimeMinutes", DEFAULT_EXAM_REMINDER_TIME_MINUTES),
+                DEFAULT_EXAM_REMINDER_TIME_MINUTES
+            ),
+            examRegistrationReminderEnabled = root.optBoolean(
+                "examRegistrationReminderEnabled",
+                defaults.examRegistrationReminderEnabled
+            ),
+            examRegistrationFirstThresholdPercent = normalizeExamRegistrationThreshold(
+                root.optInt(
+                    "examRegistrationFirstThresholdPercent",
+                    DEFAULT_EXAM_REGISTRATION_FIRST_THRESHOLD_PERCENT
+                ),
+                DEFAULT_EXAM_REGISTRATION_FIRST_THRESHOLD_PERCENT
+            ),
+            examRegistrationFollowUpThresholdPercent = normalizeExamRegistrationThreshold(
+                root.optInt(
+                    "examRegistrationFollowUpThresholdPercent",
+                    DEFAULT_EXAM_REGISTRATION_FOLLOW_UP_THRESHOLD_PERCENT
+                ),
+                DEFAULT_EXAM_REGISTRATION_FOLLOW_UP_THRESHOLD_PERCENT
+            ),
+            examRegistrationFirstDismissed = root.optBoolean(
+                "examRegistrationFirstDismissed",
+                defaults.examRegistrationFirstDismissed
+            ),
+            examRegistrationFirstNotified = root.optBoolean(
+                "examRegistrationFirstNotified",
+                defaults.examRegistrationFirstNotified
+            ),
+            examRegistrationFollowUpDismissed = root.optBoolean(
+                "examRegistrationFollowUpDismissed",
+                defaults.examRegistrationFollowUpDismissed
+            ),
+            examRegistrationFollowUpNotified = root.optBoolean(
+                "examRegistrationFollowUpNotified",
+                defaults.examRegistrationFollowUpNotified
+            ),
+            examViewMode = normalizeExamViewMode(
+                root.optNullableString("examViewMode") ?: defaults.examViewMode
             )
         )
     }

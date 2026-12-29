@@ -134,9 +134,56 @@ data class UserPreferences(
     val isTermActive: Boolean = true,
     /** Per-device opt-in for local class/exam reminder notifications. */
     val notificationsEnabled: Boolean = false,
-    /** Minutes before class/exam start to remind; one of [REMINDER_LEAD_OPTIONS_MINUTES]. */
-    val reminderLeadMinutes: Int = 15
+    /** Minutes before class start to remind; one of [REMINDER_LEAD_OPTIONS_MINUTES]. */
+    val reminderLeadMinutes: Int = 15,
+    // ---- Exam center reminders ----
+    /** Global default for the 7-days-before exam reminder. */
+    val examReminder7DaysEnabled: Boolean = true,
+    /** Global default for the 3-days-before exam reminder. */
+    val examReminder3DaysEnabled: Boolean = true,
+    /** Global default for the 1-day-before exam reminder. */
+    val examReminder1DayEnabled: Boolean = true,
+    /** Local time (minutes since midnight) of exam day reminders (default 12:00). */
+    val examReminderTimeMinutes: Int = DEFAULT_EXAM_REMINDER_TIME_MINUTES,
+    /** Whether the smart end-of-semester exam-date registration reminder is on. */
+    val examRegistrationReminderEnabled: Boolean = true,
+    /** Semester progress percent for the first registration reminder (default 70). */
+    val examRegistrationFirstThresholdPercent: Int = DEFAULT_EXAM_REGISTRATION_FIRST_THRESHOLD_PERCENT,
+    /** Semester progress percent for the single follow-up reminder (default 80). */
+    val examRegistrationFollowUpThresholdPercent: Int = DEFAULT_EXAM_REGISTRATION_FOLLOW_UP_THRESHOLD_PERCENT,
+    /** User dismissed the first registration reminder. */
+    val examRegistrationFirstDismissed: Boolean = false,
+    /** Local notification for the first registration reminder was posted. */
+    val examRegistrationFirstNotified: Boolean = false,
+    /** User dismissed the follow-up registration reminder. */
+    val examRegistrationFollowUpDismissed: Boolean = false,
+    /** Local notification for the follow-up registration reminder was posted. */
+    val examRegistrationFollowUpNotified: Boolean = false,
+    /** Last selected Exams page view: [EXAM_VIEW_MODE_CALENDAR] or [EXAM_VIEW_MODE_LIST]. */
+    val examViewMode: String = DEFAULT_EXAM_VIEW_MODE
 )
+
+const val DEFAULT_EXAM_REMINDER_TIME_MINUTES = 12 * 60
+const val DEFAULT_EXAM_REGISTRATION_FIRST_THRESHOLD_PERCENT = 70
+const val DEFAULT_EXAM_REGISTRATION_FOLLOW_UP_THRESHOLD_PERCENT = 80
+const val MIN_EXAM_REGISTRATION_THRESHOLD_PERCENT = 1
+const val MAX_EXAM_REGISTRATION_THRESHOLD_PERCENT = 99
+const val EXAM_VIEW_MODE_CALENDAR = "calendar"
+const val EXAM_VIEW_MODE_LIST = "list"
+const val DEFAULT_EXAM_VIEW_MODE = EXAM_VIEW_MODE_CALENDAR
+
+fun normalizeMinutesOfDay(minutes: Int, default: Int): Int =
+    if (minutes in 0..1439) minutes else default
+
+fun normalizeExamRegistrationThreshold(percent: Int, default: Int): Int =
+    if (percent in MIN_EXAM_REGISTRATION_THRESHOLD_PERCENT..MAX_EXAM_REGISTRATION_THRESHOLD_PERCENT) {
+        percent
+    } else {
+        default
+    }
+
+fun normalizeExamViewMode(mode: String?): String =
+    if (mode == EXAM_VIEW_MODE_LIST) EXAM_VIEW_MODE_LIST else EXAM_VIEW_MODE_CALENDAR
 
 /** The only selectable lead times for class and day-of exam reminders. */
 val REMINDER_LEAD_OPTIONS_MINUTES: List<Int> = listOf(10, 15, 30)
@@ -262,6 +309,72 @@ class PreferencesManager @Inject constructor(
         update { it[KEY_REMINDER_LEAD_MINUTES] = normalizeReminderLeadMinutes(minutes) }
     }
 
+    fun setExamReminder7DaysEnabled(enabled: Boolean) {
+        update { it[KEY_EXAM_REMINDER_7_DAYS] = enabled }
+    }
+
+    fun setExamReminder3DaysEnabled(enabled: Boolean) {
+        update { it[KEY_EXAM_REMINDER_3_DAYS] = enabled }
+    }
+
+    fun setExamReminder1DayEnabled(enabled: Boolean) {
+        update { it[KEY_EXAM_REMINDER_1_DAY] = enabled }
+    }
+
+    fun setExamReminderTimeMinutes(minutes: Int) {
+        update {
+            it[KEY_EXAM_REMINDER_TIME] = normalizeMinutesOfDay(
+                minutes,
+                DEFAULT_EXAM_REMINDER_TIME_MINUTES
+            )
+        }
+    }
+
+    fun setExamRegistrationReminderEnabled(enabled: Boolean) {
+        update { it[KEY_EXAM_REGISTRATION_ENABLED] = enabled }
+    }
+
+    fun setExamRegistrationFirstThresholdPercent(percent: Int) {
+        update {
+            it[KEY_EXAM_REGISTRATION_FIRST_THRESHOLD] = normalizeExamRegistrationThreshold(
+                percent,
+                DEFAULT_EXAM_REGISTRATION_FIRST_THRESHOLD_PERCENT
+            )
+        }
+    }
+
+    fun setExamRegistrationFollowUpThresholdPercent(percent: Int) {
+        update {
+            it[KEY_EXAM_REGISTRATION_FOLLOW_UP_THRESHOLD] = normalizeExamRegistrationThreshold(
+                percent,
+                DEFAULT_EXAM_REGISTRATION_FOLLOW_UP_THRESHOLD_PERCENT
+            )
+        }
+    }
+
+    fun setExamViewMode(mode: String) {
+        update { it[KEY_EXAM_VIEW_MODE] = normalizeExamViewMode(mode) }
+    }
+
+    /** Dismisses the registration reminder for [stage] (1 = initial, 2 = follow-up). */
+    fun dismissExamRegistrationReminder(stage: Int) {
+        update { prefs ->
+            if (stage == 2) prefs[KEY_EXAM_REGISTRATION_FOLLOW_UP_DISMISSED] = true
+            else prefs[KEY_EXAM_REGISTRATION_FIRST_DISMISSED] = true
+        }
+    }
+
+    /**
+     * Durable marker written when the local registration reminder alarm fires,
+     * so the same threshold is never scheduled/notified again.
+     */
+    suspend fun markExamRegistrationReminderNotified(stage: Int) {
+        dataStore.edit { prefs ->
+            if (stage == 2) prefs[KEY_EXAM_REGISTRATION_FOLLOW_UP_NOTIFIED] = true
+            else prefs[KEY_EXAM_REGISTRATION_FIRST_NOTIFIED] = true
+        }
+    }
+
     /**
      * One durable snapshot read for non-UI callers (AlarmManager receivers and
      * widgets), instead of racing a StateFlow's initial default value.
@@ -330,6 +443,31 @@ class PreferencesManager @Inject constructor(
             prefs[KEY_NOTIFICATIONS_ENABLED] = preferences.notificationsEnabled
             prefs[KEY_REMINDER_LEAD_MINUTES] =
                 normalizeReminderLeadMinutes(preferences.reminderLeadMinutes)
+            prefs[KEY_EXAM_REMINDER_7_DAYS] = preferences.examReminder7DaysEnabled
+            prefs[KEY_EXAM_REMINDER_3_DAYS] = preferences.examReminder3DaysEnabled
+            prefs[KEY_EXAM_REMINDER_1_DAY] = preferences.examReminder1DayEnabled
+            prefs[KEY_EXAM_REMINDER_TIME] = normalizeMinutesOfDay(
+                preferences.examReminderTimeMinutes,
+                DEFAULT_EXAM_REMINDER_TIME_MINUTES
+            )
+            prefs[KEY_EXAM_REGISTRATION_ENABLED] = preferences.examRegistrationReminderEnabled
+            prefs[KEY_EXAM_REGISTRATION_FIRST_THRESHOLD] = normalizeExamRegistrationThreshold(
+                preferences.examRegistrationFirstThresholdPercent,
+                DEFAULT_EXAM_REGISTRATION_FIRST_THRESHOLD_PERCENT
+            )
+            prefs[KEY_EXAM_REGISTRATION_FOLLOW_UP_THRESHOLD] = normalizeExamRegistrationThreshold(
+                preferences.examRegistrationFollowUpThresholdPercent,
+                DEFAULT_EXAM_REGISTRATION_FOLLOW_UP_THRESHOLD_PERCENT
+            )
+            prefs[KEY_EXAM_REGISTRATION_FIRST_DISMISSED] =
+                preferences.examRegistrationFirstDismissed
+            prefs[KEY_EXAM_REGISTRATION_FIRST_NOTIFIED] =
+                preferences.examRegistrationFirstNotified
+            prefs[KEY_EXAM_REGISTRATION_FOLLOW_UP_DISMISSED] =
+                preferences.examRegistrationFollowUpDismissed
+            prefs[KEY_EXAM_REGISTRATION_FOLLOW_UP_NOTIFIED] =
+                preferences.examRegistrationFollowUpNotified
+            prefs[KEY_EXAM_VIEW_MODE] = normalizeExamViewMode(preferences.examViewMode)
         }
     }
 
@@ -355,6 +493,30 @@ class PreferencesManager @Inject constructor(
             prefs.remove(KEY_TERM_ACTIVE)
             prefs.remove(KEY_NOTIFICATIONS_ENABLED)
             prefs.remove(KEY_REMINDER_LEAD_MINUTES)
+            prefs.remove(KEY_EXAM_REMINDER_7_DAYS)
+            prefs.remove(KEY_EXAM_REMINDER_3_DAYS)
+            prefs.remove(KEY_EXAM_REMINDER_1_DAY)
+            prefs.remove(KEY_EXAM_REMINDER_TIME)
+            prefs.remove(KEY_EXAM_REGISTRATION_ENABLED)
+            prefs.remove(KEY_EXAM_REGISTRATION_FIRST_THRESHOLD)
+            prefs.remove(KEY_EXAM_REGISTRATION_FOLLOW_UP_THRESHOLD)
+            prefs.remove(KEY_EXAM_REGISTRATION_FIRST_DISMISSED)
+            prefs.remove(KEY_EXAM_REGISTRATION_FIRST_NOTIFIED)
+            prefs.remove(KEY_EXAM_REGISTRATION_FOLLOW_UP_DISMISSED)
+            prefs.remove(KEY_EXAM_REGISTRATION_FOLLOW_UP_NOTIFIED)
+            prefs.remove(KEY_EXAM_VIEW_MODE)
+            // Legacy study-planner keys from unreleased builds are cleaned too.
+            prefs.remove(stringPreferencesKey("exam_reminder_days_before"))
+            prefs.remove(intPreferencesKey("exam_day_reminder_time_minutes"))
+            prefs.remove(intPreferencesKey("date_registration_reminder_time_minutes"))
+            prefs.remove(intPreferencesKey("date_registration_escalation_start_percent"))
+            prefs.remove(intPreferencesKey("study_session_minutes"))
+            prefs.remove(intPreferencesKey("study_break_minutes"))
+            prefs.remove(intPreferencesKey("daily_study_cap_minutes"))
+            prefs.remove(intPreferencesKey("study_window_start_minutes"))
+            prefs.remove(intPreferencesKey("study_window_end_minutes"))
+            prefs.remove(intPreferencesKey("study_session_reminder_lead_minutes"))
+            prefs.remove(booleanPreferencesKey("study_session_reminder_at_start"))
         }
     }
 
@@ -409,7 +571,32 @@ class PreferencesManager @Inject constructor(
             notificationsEnabled = this[KEY_NOTIFICATIONS_ENABLED] ?: false,
             reminderLeadMinutes = normalizeReminderLeadMinutes(
                 this[KEY_REMINDER_LEAD_MINUTES] ?: 15
-            )
+            ),
+            examReminder7DaysEnabled = this[KEY_EXAM_REMINDER_7_DAYS] ?: true,
+            examReminder3DaysEnabled = this[KEY_EXAM_REMINDER_3_DAYS] ?: true,
+            examReminder1DayEnabled = this[KEY_EXAM_REMINDER_1_DAY] ?: true,
+            examReminderTimeMinutes = normalizeMinutesOfDay(
+                this[KEY_EXAM_REMINDER_TIME] ?: DEFAULT_EXAM_REMINDER_TIME_MINUTES,
+                DEFAULT_EXAM_REMINDER_TIME_MINUTES
+            ),
+            examRegistrationReminderEnabled = this[KEY_EXAM_REGISTRATION_ENABLED] ?: true,
+            examRegistrationFirstThresholdPercent = normalizeExamRegistrationThreshold(
+                this[KEY_EXAM_REGISTRATION_FIRST_THRESHOLD]
+                    ?: DEFAULT_EXAM_REGISTRATION_FIRST_THRESHOLD_PERCENT,
+                DEFAULT_EXAM_REGISTRATION_FIRST_THRESHOLD_PERCENT
+            ),
+            examRegistrationFollowUpThresholdPercent = normalizeExamRegistrationThreshold(
+                this[KEY_EXAM_REGISTRATION_FOLLOW_UP_THRESHOLD]
+                    ?: DEFAULT_EXAM_REGISTRATION_FOLLOW_UP_THRESHOLD_PERCENT,
+                DEFAULT_EXAM_REGISTRATION_FOLLOW_UP_THRESHOLD_PERCENT
+            ),
+            examRegistrationFirstDismissed = this[KEY_EXAM_REGISTRATION_FIRST_DISMISSED] ?: false,
+            examRegistrationFirstNotified = this[KEY_EXAM_REGISTRATION_FIRST_NOTIFIED] ?: false,
+            examRegistrationFollowUpDismissed =
+                this[KEY_EXAM_REGISTRATION_FOLLOW_UP_DISMISSED] ?: false,
+            examRegistrationFollowUpNotified =
+                this[KEY_EXAM_REGISTRATION_FOLLOW_UP_NOTIFIED] ?: false,
+            examViewMode = normalizeExamViewMode(this[KEY_EXAM_VIEW_MODE])
         )
     }
 
@@ -430,6 +617,28 @@ class PreferencesManager @Inject constructor(
         private val KEY_TERM_ACTIVE = booleanPreferencesKey("term_active")
         private val KEY_NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
         private val KEY_REMINDER_LEAD_MINUTES = intPreferencesKey("reminder_lead_minutes")
+        private val KEY_EXAM_REMINDER_7_DAYS =
+            booleanPreferencesKey("exam_reminder_7_days_enabled")
+        private val KEY_EXAM_REMINDER_3_DAYS =
+            booleanPreferencesKey("exam_reminder_3_days_enabled")
+        private val KEY_EXAM_REMINDER_1_DAY =
+            booleanPreferencesKey("exam_reminder_1_day_enabled")
+        private val KEY_EXAM_REMINDER_TIME = intPreferencesKey("exam_reminder_time_minutes")
+        private val KEY_EXAM_REGISTRATION_ENABLED =
+            booleanPreferencesKey("exam_registration_reminder_enabled")
+        private val KEY_EXAM_REGISTRATION_FIRST_THRESHOLD =
+            intPreferencesKey("exam_registration_first_threshold_percent")
+        private val KEY_EXAM_REGISTRATION_FOLLOW_UP_THRESHOLD =
+            intPreferencesKey("exam_registration_follow_up_threshold_percent")
+        private val KEY_EXAM_REGISTRATION_FIRST_DISMISSED =
+            booleanPreferencesKey("exam_registration_first_dismissed")
+        private val KEY_EXAM_REGISTRATION_FIRST_NOTIFIED =
+            booleanPreferencesKey("exam_registration_first_notified")
+        private val KEY_EXAM_REGISTRATION_FOLLOW_UP_DISMISSED =
+            booleanPreferencesKey("exam_registration_follow_up_dismissed")
+        private val KEY_EXAM_REGISTRATION_FOLLOW_UP_NOTIFIED =
+            booleanPreferencesKey("exam_registration_follow_up_notified")
+        private val KEY_EXAM_VIEW_MODE = stringPreferencesKey("exam_view_mode")
         private val KEY_LAST_PROMPTED_UPDATE_VERSION =
             stringPreferencesKey("last_prompted_update_version")
         // NOTE: the old "release_clean_courses_v1" marker was removed in v2.5.0.

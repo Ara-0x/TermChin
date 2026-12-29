@@ -39,6 +39,10 @@ sealed interface SettingsEvent : UiEvent {
     data class SetAbsenceLimit(val limit: Int) : SettingsEvent
     data class SetNotificationsEnabled(val enabled: Boolean) : SettingsEvent
     data class SetReminderLeadMinutes(val minutes: Int) : SettingsEvent
+    data class SetExamReminder7Days(val enabled: Boolean) : SettingsEvent
+    data class SetExamReminder3Days(val enabled: Boolean) : SettingsEvent
+    data class SetExamReminder1Day(val enabled: Boolean) : SettingsEvent
+    data class SetExamRegistrationReminderEnabled(val enabled: Boolean) : SettingsEvent
     data class SetStudentProfile(
         val name: String,
         val major: String,

@@ -25,12 +25,15 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
         val title = intent.getStringExtra(ReminderScheduler.EXTRA_TITLE) ?: return
         val body = intent.getStringExtra(ReminderScheduler.EXTRA_BODY).orEmpty()
         val notificationId = intent.getIntExtra(ReminderScheduler.EXTRA_NOTIFICATION_ID, 0)
+        val registrationStage =
+            intent.getIntExtra(ReminderScheduler.EXTRA_REGISTRATION_STAGE, 0)
         val app = context.applicationContext
 
         val pendingResult = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                val preferences = PreferencesManager(app).currentPreferences()
+                val prefManager = PreferencesManager(app)
+                val preferences = prefManager.currentPreferences()
                 if (preferences.notificationsEnabled && preferences.isTermActive) {
                     ReminderNotifications.showReminder(
                         context = app,
@@ -39,6 +42,9 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                         title = title,
                         body = body
                     )
+                    if (kind == ReminderKind.REGISTRATION && registrationStage > 0) {
+                        prefManager.markExamRegistrationReminderNotified(registrationStage)
+                    }
                 }
                 ReminderScheduler.sync(app)
                 ScheduleWidgetUpdater.updateAll(app)

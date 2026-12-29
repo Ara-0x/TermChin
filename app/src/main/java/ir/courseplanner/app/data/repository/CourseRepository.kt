@@ -11,6 +11,7 @@ import ir.courseplanner.app.data.local.AttendancePolicyDao
 import ir.courseplanner.app.data.local.AttendanceSessionDao
 import ir.courseplanner.app.data.local.CourseDao
 import ir.courseplanner.app.data.local.CourseDocumentDao
+import ir.courseplanner.app.data.local.ExamDao
 import ir.courseplanner.app.data.local.PassedCourseDao
 import ir.courseplanner.app.data.local.PlannerConstraintDao
 import ir.courseplanner.app.data.local.PlannerConstraintsJson
@@ -31,12 +32,16 @@ import ir.courseplanner.app.data.model.CourseSection
 import ir.courseplanner.app.data.model.CourseWithSections
 import ir.courseplanner.app.data.model.DataCounts
 import ir.courseplanner.app.data.model.DataDeletionSelection
+import ir.courseplanner.app.data.model.Exam
+import ir.courseplanner.app.data.model.ExamType
 import ir.courseplanner.app.data.model.PassedCourse
 import ir.courseplanner.app.data.model.SectionWithDetails
 import ir.courseplanner.app.data.model.TermCourseStatus
 import ir.courseplanner.app.data.model.normalizeCode
+import ir.courseplanner.app.engine.ExamCenterEngine
 import ir.courseplanner.app.engine.PlannerConstraints
 import ir.courseplanner.app.engine.SectionSessionValidator
+import ir.courseplanner.app.util.JalaliDate
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -52,7 +57,8 @@ class CourseRepository(
     private val academicTermDao: AcademicTermDao = db.academicTermDao(),
     private val plannerConstraintDao: PlannerConstraintDao = db.plannerConstraintDao(),
     private val attendanceSessionDao: AttendanceSessionDao = db.attendanceSessionDao(),
-    private val attendancePolicyDao: AttendancePolicyDao = db.attendancePolicyDao()
+    private val attendancePolicyDao: AttendancePolicyDao = db.attendancePolicyDao(),
+    private val examDao: ExamDao = db.examDao()
 ) {
     val allCourses: Flow<List<Course>> = courseDao.getAllCourses()
     /** Active (non-archived) courses: the single source for active app flows. */
@@ -71,6 +77,8 @@ class CourseRepository(
     val attendancePolicies: Flow<List<AttendancePolicyEntity>> =
         attendancePolicyDao.getAllPolicies()
     val academicTerms: Flow<List<AcademicTermWithCourses>> = academicTermDao.getAllTerms()
+    /** Registered exams from the dedicated exam center, ordered by date/time. */
+    val exams: Flow<List<Exam>> = examDao.observeAllExams()
 
     /** Persisted planner constraints, or empty defaults for a fresh plan. */
     val plannerConstraints: Flow<PlannerConstraints> = plannerConstraintDao.observeConstraints()
@@ -102,8 +110,9 @@ class CourseRepository(
         courseDao.getCoursesWithSections(),
         documentDao.getAllDocuments(),
         passedCourseDao.getAllPassedCourses(),
-        attendanceDao.getAllAttendance()
-    ) { courses, docs, passed, attendance ->
+        attendanceDao.getAllAttendance(),
+        examDao.observeAllExams()
+    ) { courses, docs, passed, attendance, exams ->
         var enrolledSections = 0
         var myCourses = 0
         var catalogCourses = 0
@@ -118,8 +127,150 @@ class CourseRepository(
             catalogCourses = catalogCourses,
             documents = docs.size,
             passedCourses = passed.size,
-            attendanceRecords = attendance.size
+            attendanceRecords = attendance.size,
+            exams = exams.size
         )
+    }
+
+    // ------------------------------------------------------------------ exams
+
+    /** One-shot snapshot of every registered exam. */
+    suspend fun getExamsOnce(): List<Exam> = examDao.getAllExamsOnce()
+
+    /** One-shot snapshot of every course (including archived) for reminder metadata. */
+    suspend fun getAllCoursesOnce(): List<Course> = courseDao.getAllCoursesOnce()
+
+    /** One-shot snapshot of active (non-archived) courses for exam registration. */
+    suspend fun getActiveCoursesOnce(): List<Course> =
+        courseDao.getAllCoursesOnce().filter { !it.isArchived }.sortedBy { it.code }
+
+    private fun validateExamFields(
+        courseId: Long,
+        examDateEpochDay: Long
+    ): String {
+        if (courseId <= 0L) return "درس انتخاب‌شده معتبر نیست."
+        if (examDateEpochDay <= 0L || JalaliDate.fromEpochDay(examDateEpochDay) == null) {
+            return "تاریخ امتحان معتبر نیست."
+        }
+        return ""
+    }
+
+    private suspend fun requireActiveExamCourse(courseId: Long) {
+        val course = courseDao.getCourseById(courseId)
+            ?: throw IllegalArgumentException("درس انتخاب‌شده پیدا نشد.")
+        if (course.isArchived) {
+            throw IllegalArgumentException("برای درس آرشیوشده نمی‌توان امتحان جدید ثبت کرد.")
+        }
+    }
+
+    /**
+     * Adds one exam after validating the course/date and rejecting accidental
+     * duplicates (same course + type + date). Different type or date is allowed.
+     */
+    suspend fun addExam(
+        courseId: Long,
+        examType: ExamType,
+        examDateEpochDay: Long,
+        examTime: String = "",
+        location: String = "",
+        notes: String = "",
+        remind7Days: Boolean = true,
+        remind3Days: Boolean = true,
+        remind1Day: Boolean = true,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Long = db.withTransaction {
+        validateExamFields(courseId, examDateEpochDay).let {
+            if (it.isNotEmpty()) throw IllegalArgumentException(it)
+        }
+        requireActiveExamCourse(courseId)
+        val existing = examDao.getAllExamsOnce()
+        if (ExamCenterEngine.isDuplicate(existing, courseId, examType, examDateEpochDay)) {
+            throw IllegalArgumentException("این امتحان قبلاً ثبت شده است.")
+        }
+        examDao.insertExam(
+            Exam(
+                courseId = courseId,
+                examType = examType,
+                examDateEpochDay = examDateEpochDay,
+                examTime = ExamCenterEngine.normalizeTime(examTime),
+                location = location.trim(),
+                notes = notes.trim(),
+                remind7Days = remind7Days,
+                remind3Days = remind3Days,
+                remind1Day = remind1Day,
+                createdAt = nowMillis,
+                updatedAt = nowMillis
+            )
+        )
+    }
+
+    /**
+     * Updates an existing exam in place. Rejects dangling course references and
+     * duplicates with another row (its own row is excluded).
+     */
+    suspend fun updateExam(
+        examId: Long,
+        courseId: Long,
+        examType: ExamType,
+        examDateEpochDay: Long,
+        examTime: String = "",
+        location: String = "",
+        notes: String = "",
+        remind7Days: Boolean = true,
+        remind3Days: Boolean = true,
+        remind1Day: Boolean = true,
+        nowMillis: Long = System.currentTimeMillis()
+    ) {
+        db.withTransaction {
+            val current = examDao.getExamById(examId)
+                ?: throw IllegalArgumentException("امتحان انتخاب‌شده پیدا نشد.")
+            validateExamFields(courseId, examDateEpochDay).let {
+                if (it.isNotEmpty()) throw IllegalArgumentException(it)
+            }
+            val courseChanged = current.courseId != courseId
+            if (courseChanged || courseId <= 0L) {
+                requireActiveExamCourse(courseId)
+            }
+            val existing = examDao.getAllExamsOnce()
+            if (ExamCenterEngine.isDuplicate(
+                    existing,
+                    courseId,
+                    examType,
+                    examDateEpochDay,
+                    excludingId = examId
+                )
+            ) {
+                throw IllegalArgumentException("امتحان دیگری با همین درس، نوع و تاریخ ثبت شده است.")
+            }
+            examDao.updateExam(
+                current.copy(
+                    courseId = courseId,
+                    examType = examType,
+                    examDateEpochDay = examDateEpochDay,
+                    examTime = ExamCenterEngine.normalizeTime(examTime),
+                    location = location.trim(),
+                    notes = notes.trim(),
+                    remind7Days = remind7Days,
+                    remind3Days = remind3Days,
+                    remind1Day = remind1Day,
+                    updatedAt = nowMillis
+                )
+            )
+        }
+    }
+
+    suspend fun updateExamReminderFlags(
+        examId: Long,
+        remind7Days: Boolean,
+        remind3Days: Boolean,
+        remind1Day: Boolean,
+        nowMillis: Long = System.currentTimeMillis()
+    ) {
+        examDao.updateReminderFlags(examId, remind7Days, remind3Days, remind1Day, nowMillis)
+    }
+
+    suspend fun deleteExam(examId: Long) {
+        examDao.deleteExamById(examId)
     }
 
     fun getDocumentsByCourse(courseId: Long): Flow<List<CourseDocument>> {
@@ -959,6 +1110,7 @@ class CourseRepository(
                 attendanceSessionDao.deleteAllSessionStates()
                 attendancePolicyDao.deleteAllPolicies()
             }
+            if (selection.exams) examDao.deleteAllExams()
         }
     }
 
@@ -979,7 +1131,8 @@ class CourseRepository(
             attendanceSessionStates = attendanceSessionDao.getAllSessionStatesOnce(),
             attendancePolicies = attendancePolicyDao.getAllPoliciesOnce(),
             academicTerms = academicTermDao.getAllTermsOnce(),
-            plannerConstraints = getPlannerConstraintsOnce()
+            plannerConstraints = getPlannerConstraintsOnce(),
+            exams = examDao.getAllExamsOnce()
         )
     }
 
@@ -1047,9 +1200,24 @@ class CourseRepository(
                 )
             }
         }
+        val examIds = mutableSetOf<Long>()
+        for (exam in data.exams) {
+            if (exam.id <= 0L || !examIds.add(exam.id)) {
+                throw BackupFormatException("شناسهٔ امتحان تکراری یا نامعتبر در پشتیبان: ${exam.id}")
+            }
+            if (exam.courseId !in courseIds) {
+                throw BackupFormatException("امتحان به درسی اشاره دارد که در پشتیبان نیست.")
+            }
+            if (exam.examDateEpochDay <= 0L ||
+                JalaliDate.fromEpochDay(exam.examDateEpochDay) == null
+            ) {
+                throw BackupFormatException("تاریخ یکی از امتحان‌های پشتیبان نامعتبر است.")
+            }
+        }
 
         db.withTransaction {
             // Clear children before parents so foreign keys never block the wipe.
+            examDao.deleteAllExams()
             documentDao.deleteAllDocuments()
             attendanceDao.deleteAllAttendance()
             attendanceSessionDao.deleteAllSessionStates()
@@ -1102,6 +1270,18 @@ class CourseRepository(
 
             for (passed in data.passedCourses) {
                 passedCourseDao.insertPassedCourse(passed.copy(id = 0))
+            }
+
+            for (exam in data.exams) {
+                val newCourseId = courseIdMap[exam.courseId]
+                    ?: throw BackupFormatException("ارجاع درس امتحان در پشتیبان نامعتبر است.")
+                examDao.insertExam(
+                    exam.copy(
+                        id = 0,
+                        courseId = newCourseId,
+                        examTime = ExamCenterEngine.normalizeTime(exam.examTime)
+                    )
+                )
             }
 
             for (record in data.attendanceRecords) {
@@ -1176,6 +1356,7 @@ class CourseRepository(
      */
     suspend fun clearAllData() {
         db.withTransaction {
+            examDao.deleteAllExams()
             documentDao.deleteAllDocuments()
             sectionDao.deleteAllSessions()
             sectionDao.deleteAllSections()

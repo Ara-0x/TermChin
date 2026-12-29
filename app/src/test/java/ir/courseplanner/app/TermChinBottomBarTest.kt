@@ -47,12 +47,12 @@ class TermChinBottomBarTest {
         composeTestRule.onNodeWithTag("nav_item_home").assertIsDisplayed()
         composeTestRule.onNodeWithTag("nav_item_courses").assertIsDisplayed()
         composeTestRule.onNodeWithTag("nav_item_schedule").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("nav_item_documents").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("nav_item_exams").assertIsDisplayed()
         composeTestRule.onNodeWithTag("nav_item_settings").assertIsDisplayed()
         composeTestRule.onNodeWithText("خانه").assertIsDisplayed()
         composeTestRule.onNodeWithText("دروس").assertIsDisplayed()
         composeTestRule.onNodeWithText("برنامه‌ساز").assertIsDisplayed()
-        composeTestRule.onNodeWithText("جزوات").assertIsDisplayed()
+        composeTestRule.onNodeWithText("امتحانات").assertIsDisplayed()
         composeTestRule.onNodeWithText("تنظیمات").assertIsDisplayed()
     }
 
@@ -64,8 +64,8 @@ class TermChinBottomBarTest {
         composeTestRule.onNodeWithTag("nav_item_schedule").performClick()
         assertEquals(AppDestination.SCHEDULE, destination)
 
-        composeTestRule.onNodeWithTag("nav_item_documents").performClick()
-        assertEquals(AppDestination.DOCUMENTS, destination)
+        composeTestRule.onNodeWithTag("nav_item_exams").performClick()
+        assertEquals(AppDestination.EXAMS, destination)
 
         composeTestRule.onNodeWithTag("nav_item_home").performClick()
         assertEquals(AppDestination.HOME, destination)

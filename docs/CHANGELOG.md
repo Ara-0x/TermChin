@@ -4,6 +4,68 @@ Notable changes to TermChin (Course Planner), newest first.
 Versions are written as `versionName (versionCode)` exactly as they appear in
 `app/build.gradle.kts` — the single source of truth also checked by CI.
 
+## [2.25.0] (42) — 2026-12-29 Exam Management Center (امتحانات)
+
+Replaces the «جزوات» bottom-navigation tab with a full Exam Management Center
+(«امتحانات»). Syllabus/document files remain intact and are still reachable
+from each course's details («جزوه‌ها و سرفصل‌ها»), now with an explicit back
+button. The new Room upgrade (v9→v10) is additive: it creates the `exams`
+table, keeps every legacy table/document/backup field untouched, and seeds
+exam rows from existing legacy section exam dates. ZIP backups move to
+`schemaVersion=3`; older schema 1/2 archives still import with defaults.
+
+- **Exam overview & navigation** (`ExamsScreen.kt`, `TermChinBottomBar.kt`):
+  header with «افزودن امتحان», compact summary (total, upcoming, nearest exam
+  countdown), prominent nearest-exam hero card, chronological upcoming list
+  with reminder status, and a separate exam-history section for past exams
+  (excluded from upcoming counts, never auto-deleted). Exact empty states for
+  no exams, no upcoming exams, and days without exams.
+- **Add/Edit/Delete** (`ExamsContract.kt`, `CoursePlannerViewModel.kt`,
+  `CourseRepository.kt`): required active-course selection, validated Jalali
+  exam date, optional type (midterm/final/quiz/other), time, location and
+  notes. Failed validation preserves the draft and shows clear inline errors;
+  accidental duplicates (same course + type + date) are rejected while other
+  types/dates for the same course are allowed. Deleting always asks for
+  confirmation.
+- **Calendar & list views**: Jalali monthly calendar with exam-date markers,
+  multi-exam day indicators, today/selected-date highlighting, month
+  navigation and a selected-day exam list; view mode is persisted across
+  restarts. Course colors match the rest of the app and the layout stays
+  RTL/mobile-first with no horizontal overflow.
+- **Individual exam reminders** (`ExamCenterEngine.kt`,
+  `ReminderSchedule.kt`, `ReminderScheduler.kt`): 7/3/1-day reminders enabled
+  by default with per-exam toggles and disable-all; effective only when both
+  global and per-exam switches are on. Exact Persian copy is used for each
+  interval. Expired intervals are skipped for late registration, reminders
+  never fire after the exam occurred, keys are unique per
+  exam+interval+date (no duplicates), date changes reschedule and
+  delete/disable cancels through the existing local AlarmManager notification
+  channels. Added a dedicated registration reminder channel.
+- **Smart end-of-semester registration reminder**: progress is computed from
+  the configured semester start and configured week count (not hardcoded 16
+  weeks), handles before/during/after/missing/invalid semester dates, waits
+  for the 70% threshold, lists only active (non-archived) courses without any
+  exam date, links directly to «ثبت تاریخ امتحانات» for each missing course,
+  can be dismissed, allows at most one follow-up around 80%, never repeats
+  daily, stops when every active course has an exam, respects global
+  notification switches, and explains when semester dates must be configured.
+- **Reminder settings & permission handling**: global exam switches (7/3/1
+  day, end-of-semester registration, master notifications) are available in
+  both the Exams reminder dialog and Settings → Notifications; the Android 13+
+  notification permission is requested through the platform flow and denied
+  permission is handled gracefully while countdowns/dates continue to work.
+- **Persistence, backup & deletion**: exam CRUD persisted in Room (`exams`
+  table, unique ids, active-course FK with cascade, timestamps, per-exam
+  reminder flags), included in full ZIP backup/restore with course-id remap
+  and validation, with `schemaVersion=3` and backward compatibility for
+  schema 1/2. Advanced data deletion now has an explicit exam toggle and
+  counts; `MY_DATA`/`ALL` presets include exams.
+- **Tests**: new pure engine, reminder-schedule, repository, migration
+  9→10 seeding, backup schema v3/v2 compatibility, bottom-nav and ViewModel
+  scenario tests covering A–K (add, reminders, late registration, date
+  change, delete, registration threshold, all/partial registered, dismissal /
+  follow-up, missing semester dates, notifications disabled).
+
 ## [2.24.0] (41) — 2026-12-28 Lumen redesign, attendance, courses center & smart schedule builder
 
 This release bundles the complete Aurora/Lumen visual and architectural refresh

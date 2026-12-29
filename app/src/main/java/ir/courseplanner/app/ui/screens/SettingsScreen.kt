@@ -252,6 +252,10 @@ private fun SettingsEvent.isPreferenceWrite(): Boolean = when (this) {
     is SettingsEvent.SetAbsenceLimit,
     is SettingsEvent.SetNotificationsEnabled,
     is SettingsEvent.SetReminderLeadMinutes,
+    is SettingsEvent.SetExamReminder7Days,
+    is SettingsEvent.SetExamReminder3Days,
+    is SettingsEvent.SetExamReminder1Day,
+    is SettingsEvent.SetExamRegistrationReminderEnabled,
     is SettingsEvent.SetStudentProfile,
     is SettingsEvent.SetCreditTarget,
     SettingsEvent.ResetPreferences -> true
@@ -2536,6 +2540,41 @@ private fun SchedulePanel(
 // ---------------------------------------------------------------------------
 
 @Composable
+private fun SettingsToggleRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String,
+    enabled: Boolean = true
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(testTag),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+            color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp)
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = MaterialTheme.colorScheme.primary,
+                checkedTrackColor = MaterialTheme.colorScheme.primaryContainer
+            )
+        )
+    }
+}
+
+@Composable
 private fun NotificationsPanel(
     preferences: UserPreferences,
     onToggleNotifications: (Boolean) -> Unit,
@@ -2651,7 +2690,7 @@ private fun NotificationsPanel(
                 SettingsInfoRow(
                     icon = Icons.Default.Notifications,
                     title = "امتحان‌ها",
-                    body = "شب قبل از امتحان ساعت ۲۱:۰۰ و $leadFa دقیقه پیش از شروع امتحان."
+                    body = "یادآوری‌های مرکز امتحانات (۷، ۳ و ۱ روز قبل) به‌علاوهٔ یادآوری شب امتحان و $leadFa دقیقه پیش از شروع امتحان."
                 )
                 SettingsInfoRow(
                     icon = Icons.Default.EventAvailable,
@@ -2660,6 +2699,43 @@ private fun NotificationsPanel(
                 )
             }
         }
+
+        HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+
+        Text(
+            text = "یادآوری‌های امتحان (پیش‌فرض سراسری)",
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+            text = "این کلیدها پیش‌فرض همهٔ امتحان‌ها هستند؛ در صفحهٔ «امتحانات» و جزئیات هر امتحان می‌توانی یادآوری‌های همان امتحان را جداگانه روشن یا خاموش کنی. یادآوری‌ها به‌صورت محلی و بدون اینترنت زمان‌بندی می‌شوند.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        SettingsToggleRow(
+            title = "یادآوری ۷ روز قبل از امتحان",
+            checked = preferences.examReminder7DaysEnabled,
+            onCheckedChange = { onEvent(SettingsEvent.SetExamReminder7Days(it)) },
+            testTag = "settings_exam_reminder_7_switch"
+        )
+        SettingsToggleRow(
+            title = "یادآوری ۳ روز قبل از امتحان",
+            checked = preferences.examReminder3DaysEnabled,
+            onCheckedChange = { onEvent(SettingsEvent.SetExamReminder3Days(it)) },
+            testTag = "settings_exam_reminder_3_switch"
+        )
+        SettingsToggleRow(
+            title = "یادآوری ۱ روز قبل از امتحان",
+            checked = preferences.examReminder1DayEnabled,
+            onCheckedChange = { onEvent(SettingsEvent.SetExamReminder1Day(it)) },
+            testTag = "settings_exam_reminder_1_switch"
+        )
+        SettingsToggleRow(
+            title = "یادآوری ثبت تاریخ امتحانات در پایان ترم",
+            checked = preferences.examRegistrationReminderEnabled,
+            onCheckedChange = { onEvent(SettingsEvent.SetExamRegistrationReminderEnabled(it)) },
+            testTag = "settings_exam_registration_reminder_switch"
+        )
 
         HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
 

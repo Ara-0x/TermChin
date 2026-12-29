@@ -13,23 +13,27 @@ import androidx.core.content.ContextCompat
 import ir.courseplanner.app.MainActivity
 import ir.courseplanner.app.R
 
-/** The two independent notification channels required for class and exam reminders. */
+/** Independent local notification channels for class, exam and registration reminders. */
 enum class ReminderKind(val channelId: String) {
     CLASS(CHANNEL_CLASS),
-    EXAM(CHANNEL_EXAM)
+    EXAM(CHANNEL_EXAM),
+    REGISTRATION(CHANNEL_EXAM_REGISTRATION)
 }
 
 const val CHANNEL_CLASS = "class_reminders"
 const val CHANNEL_EXAM = "exam_reminders"
+const val CHANNEL_EXAM_REGISTRATION = "exam_date_registration"
 
 object ReminderNotifications {
 
     private const val CHANNEL_CLASS_NAME = "یادآوری کلاس‌ها"
     private const val CHANNEL_CLASS_DESCRIPTION = "یادآوری پیش از شروع کلاس‌های هفتگی"
     private const val CHANNEL_EXAM_NAME = "یادآوری امتحان‌ها"
-    private const val CHANNEL_EXAM_DESCRIPTION = "یادآوری شب قبل و پیش از شروع امتحان"
+    private const val CHANNEL_EXAM_DESCRIPTION = "یادآوری ۷، ۳ و ۱ روز مانده به امتحان و پیش از شروع آن"
+    private const val CHANNEL_REGISTRATION_NAME = "ثبت تاریخ امتحانات"
+    private const val CHANNEL_REGISTRATION_DESCRIPTION = "یادآوری نزدیک شدن به پایان ترم برای ثبت تاریخ امتحان‌ها"
 
-    /** Creates both channels idempotently; called from Application and receivers. */
+    /** Creates all channels idempotently; called from Application and receivers. */
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
@@ -50,8 +54,17 @@ object ReminderNotifications {
             description = CHANNEL_EXAM_DESCRIPTION
             enableVibration(true)
         }
+        val registrationChannel = NotificationChannel(
+            CHANNEL_EXAM_REGISTRATION,
+            CHANNEL_REGISTRATION_NAME,
+            NotificationManager.IMPORTANCE_DEFAULT
+        ).apply {
+            description = CHANNEL_REGISTRATION_DESCRIPTION
+            enableVibration(true)
+        }
         manager.createNotificationChannel(classChannel)
         manager.createNotificationChannel(examChannel)
+        manager.createNotificationChannel(registrationChannel)
     }
 
     /**

@@ -6,6 +6,7 @@ import ir.courseplanner.app.data.model.AttendanceRecord
 import ir.courseplanner.app.data.model.AttendanceSessionOverride
 import ir.courseplanner.app.data.model.CourseDocument
 import ir.courseplanner.app.data.model.CourseWithSections
+import ir.courseplanner.app.data.model.Exam
 import ir.courseplanner.app.data.model.PassedCourse
 import ir.courseplanner.app.data.preferences.UserPreferences
 import ir.courseplanner.app.engine.PlannerConstraints
@@ -29,7 +30,9 @@ data class BackupData(
     /** Optional per-course attendance policy overrides (optional in older archives). */
     val attendancePolicies: List<AttendancePolicyEntity> = emptyList(),
     val academicTerms: List<AcademicTermWithCourses> = emptyList(),
-    val plannerConstraints: PlannerConstraints = PlannerConstraints.EMPTY
+    val plannerConstraints: PlannerConstraints = PlannerConstraints.EMPTY,
+    /** Registered exams (dedicated exam center; optional in older archives). */
+    val exams: List<Exam> = emptyList()
 )
 
 data class BackupCounts(
@@ -41,7 +44,8 @@ data class BackupCounts(
     val passedCourses: Int = 0,
     val attendanceRecords: Int = 0,
     val academicTerms: Int = 0,
-    val archivedCourses: Int = 0
+    val archivedCourses: Int = 0,
+    val exams: Int = 0
 )
 
 data class BackupManifest(

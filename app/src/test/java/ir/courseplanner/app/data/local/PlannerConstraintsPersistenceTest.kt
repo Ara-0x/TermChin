@@ -114,12 +114,12 @@ class PlannerConstraintsPersistenceTest {
         assertEquals(0, stored.maxLongGapsPerDay)
 
         // The new fields live inside the existing lockedGroups column under
-        // "extra", so the Room schema version stays untouched (v9).
+        // "extra", so no extra schema column is needed for them.
         val entity = db.plannerConstraintDao().getConstraintsOnce()!!
         val lockedJson = org.json.JSONObject(entity.lockedGroups)
         assertTrue(lockedJson.has("extra"))
         assertEquals(34L, lockedJson.getLong("12"))
-        assertEquals(9, db.openHelper.readableDatabase.version)
+        assertEquals(APP_DATABASE_VERSION, db.openHelper.readableDatabase.version)
 
         // A row written before the extra fields existed loads defaults for them.
         db.plannerConstraintDao().upsertConstraints(
@@ -195,8 +195,8 @@ class PlannerConstraintsPersistenceTest {
             db.attendanceDao()
         )
 
-        // ALL_MIGRATIONS now runs 6→7→8→9 (hybrid attendance + course archive).
-        assertEquals(9, db.openHelper.readableDatabase.version)
+        // ALL_MIGRATIONS now runs 6→7→8→9→10 (attendance, archive, exams).
+        assertEquals(APP_DATABASE_VERSION, db.openHelper.readableDatabase.version)
         assertEquals(listOf("MATH101"), db.courseDao().getAllCoursesOnce().map { it.code })
         assertEquals(35, db.courseDao().getAllCoursesOnce().single().credits)
         // v9 additive column defaults every existing course to active.
@@ -217,11 +217,48 @@ class PlannerConstraintsPersistenceTest {
         assertEquals(constraints.normalized(), repository.getPlannerConstraintsOnce())
     }
 
+    @Test
+    fun `migration 9 to 10 seeds exams from legacy section exam dates without touching legacy fields`() = runBlocking {
+        db.close()
+        val dbName = "migration-9-10-seed-test.db"
+        val dbFile = context.getDatabasePath(dbName)
+        dbFile.parentFile?.mkdirs()
+        context.deleteDatabase(dbName)
+        createVersion6Database(dbFile, withLegacyExam = true)
+
+        db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
+            .addMigrations(*AppDatabase.ALL_MIGRATIONS)
+            .allowMainThreadQueries()
+            .build()
+        repository = CourseRepository(
+            db,
+            db.courseDao(),
+            db.sectionDao(),
+            db.documentDao(),
+            db.passedCourseDao(),
+            db.attendanceDao()
+        )
+
+        val seeded = repository.getExamsOnce()
+        assertEquals(1, seeded.size)
+        val exam = seeded.single()
+        assertEquals(1L, exam.courseId)
+        assertEquals(ir.courseplanner.app.data.model.ExamType.FINAL, exam.examType)
+        assertEquals(ir.courseplanner.app.util.JalaliDate.toEpochDay(1404, 7, 20), exam.examDateEpochDay)
+        assertEquals("09:00", exam.examTime)
+        assertTrue(exam.remind7Days && exam.remind3Days && exam.remind1Day)
+
+        // Legacy section fields and documents stay intact after the migration.
+        val section = db.sectionDao().getAllSectionsWithDetailsOnce().single().section
+        assertEquals("1404/07/20", section.examDate)
+        assertEquals(1, db.courseDao().getAllCoursesOnce().size)
+    }
+
     private suspend fun <T> withTimeoutMs(block: suspend () -> T): T {
         return kotlinx.coroutines.withTimeout(10_000) { block() }
     }
 
-    private fun createVersion6Database(file: File) {
+    private fun createVersion6Database(file: File, withLegacyExam: Boolean = false) {
         val sqLite = SQLiteDatabase.openOrCreateDatabase(file, null)
         try {
             // Exact v6 schema (identity hash a2cdf2b2d54ab58af4739c545a584c1c).
@@ -289,6 +326,12 @@ class PlannerConstraintsPersistenceTest {
                 "INSERT INTO courses (id, code, name, department, credits, isSelectedForGeneration, degree) " +
                     "VALUES (1, 'MATH101', 'ریاضی', 'علوم پایه', 35, 1, 'کارشناسی')"
             )
+            if (withLegacyExam) {
+                sqLite.execSQL(
+                    "INSERT INTO course_sections (id, courseId, sectionCode, instructor, capacity, examDate, examStartTime, examEndTime, isEnrolled) " +
+                        "VALUES (1, 1, '01', 'دکتر کریمی', 30, '1404/07/20', '09:00', '11:00', 1)"
+                )
+            }
             sqLite.version = 6
         } finally {
             sqLite.close()

@@ -62,6 +62,7 @@ import ir.courseplanner.app.ui.screens.AttendanceScreen
 import ir.courseplanner.app.ui.screens.CoursesScreen
 import ir.courseplanner.app.ui.screens.DocumentsScreen
 import ir.courseplanner.app.ui.screens.EndTermScreen
+import ir.courseplanner.app.ui.screens.ExamsScreen
 import ir.courseplanner.app.ui.screens.HomeScreen
 import ir.courseplanner.app.ui.screens.PassedCoursesScreen
 import ir.courseplanner.app.ui.screens.ScheduleScreen
@@ -202,7 +203,8 @@ private fun CoursePlannerShell(
     // returns to «دروس من» instead of skipping straight to Home.
     BackHandler {
         if (currentDestination == AppDestination.ADD_COURSE ||
-            currentDestination == AppDestination.PASSED_COURSES
+            currentDestination == AppDestination.PASSED_COURSES ||
+            currentDestination == AppDestination.DOCUMENTS
         ) {
             lastHomeBackPressAt = 0L
             onEvent(AppEvent.Navigate(AppDestination.COURSES))
@@ -351,7 +353,8 @@ private fun CoursePlannerShell(
                     currentDestination != AppDestination.PASSED_COURSES &&
                     currentDestination != AppDestination.END_TERM &&
                     currentDestination != AppDestination.ACADEMIC_RECORDS &&
-                    currentDestination != AppDestination.ATTENDANCE
+                    currentDestination != AppDestination.ATTENDANCE &&
+                    currentDestination != AppDestination.DOCUMENTS
                 ) {
                     TermChinBottomBar(
                         current = currentDestination,
@@ -375,7 +378,7 @@ private fun CoursePlannerShell(
                         AppDestination.HOME,
                         AppDestination.COURSES,
                         AppDestination.SCHEDULE,
-                        AppDestination.DOCUMENTS,
+                        AppDestination.EXAMS,
                         AppDestination.SETTINGS
                     )
                     if (initialState in topLevel && targetState in topLevel) {
@@ -401,6 +404,7 @@ private fun CoursePlannerShell(
                     AppDestination.HOME -> HomeScreen(viewModel = viewModel, modifier = screenModifier)
                     AppDestination.COURSES -> CoursesScreen(viewModel = viewModel, modifier = screenModifier)
                     AppDestination.SCHEDULE -> ScheduleScreen(viewModel = viewModel, modifier = screenModifier)
+                    AppDestination.EXAMS -> ExamsScreen(viewModel = viewModel, modifier = screenModifier)
                     AppDestination.DOCUMENTS -> DocumentsScreen(viewModel = viewModel, modifier = screenModifier)
                     AppDestination.SETTINGS -> SettingsScreen(viewModel = viewModel, modifier = screenModifier)
                     // Discovery sub-screen of Courses: full page with its own
