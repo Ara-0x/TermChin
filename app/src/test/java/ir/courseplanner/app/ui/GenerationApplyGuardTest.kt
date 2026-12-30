@@ -123,7 +123,7 @@ class GenerationApplyGuardTest {
     }
 
     @Test
-    fun `incomplete generation cannot be applied and keeps current enrollments`() = runBlocking {
+    fun `generation with a missing-group course is blocked before running and keeps current enrollments`() = runBlocking {
         val enrolledSectionId = seedCourse("MATH101", name = "ریاضی ۱", day = 0)
         seedCourse("EMPTY", name = "بدون گروه", withGroup = false)
         awaitWarmData(expectedCourses = 2)
@@ -131,14 +131,15 @@ class GenerationApplyGuardTest {
         viewModel.runScheduleGenerator()
         val state = withTimeout(10_000) { viewModel.generationState.first { it.isGenerated } }
 
-        assertEquals(listOf("بدون گروه"), state.skippedCourses)
-        assertFalse("a skipped course makes the result incomplete", state.isComplete)
+        assertTrue(
+            "a selected course without groups blocks generation with a clear message",
+            state.message.orEmpty().contains("بدون گروه")
+        )
+        assertTrue(state.message.orEmpty().contains("گروه"))
+        assertTrue("no partial schedule is produced", state.combinations.isEmpty())
         assertFalse("Apply must stay disabled", state.canApplyCurrent)
-        assertTrue("the partial result is still shown", state.combinations.isNotEmpty())
 
         viewModel.applyCurrentGeneratedSchedule()
-        assertTrue(viewModel.isErrorMessage.value)
-        assertTrue(viewModel.userMessage.value!!.contains("کامل نیست"))
         assertEquals(
             "the student's existing program was not touched",
             listOf(enrolledSectionId),

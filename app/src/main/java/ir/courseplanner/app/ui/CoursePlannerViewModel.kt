@@ -116,6 +116,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -302,6 +303,20 @@ class CoursePlannerViewModel @Inject constructor(
     /** Preview awaiting explicit confirmation; null when no save is pending. */
     private val _pendingApply = MutableStateFlow<ScheduleApplyPreview?>(null)
 
+    /**
+     * Runtime builder selection exclusions. Eligibility itself stays persisted
+     * on [Course.isSelectedForGeneration] («در برنامه‌ساز» on the Courses tab);
+     * by default every active eligible course is selected, and this set only
+     * remembers courses the student explicitly unchecked in the builder picker.
+     */
+    private val _excludedPlannerCourseIds = MutableStateFlow<Set<Long>>(emptySet())
+
+    /** Names of selected courses that became unavailable, keyed by course id. */
+    private val _unavailablePlannerSelection = MutableStateFlow<Map<Long, String>>(emptyMap())
+
+    /** Course ids used for the latest generator run (for apply completeness). */
+    private var lastGeneratedCourseIds: Set<Long> = emptySet()
+
     /** Rerun requested while a search was already in flight. */
     private var rerunGenerationAfterCurrent = false
 
@@ -369,6 +384,36 @@ class CoursePlannerViewModel @Inject constructor(
                 android.util.Log.e("CoursePlannerVM", "Initial courses load failed", e)
             } finally {
                 _coursesDataLoaded.value = true
+            }
+        }
+        // Keeps the runtime builder selection safe when a selected course is
+        // archived, deleted or switched off in «در برنامه‌ساز» on Courses. The
+        // first snapshot only initializes the baseline (no false notice).
+        viewModelScope.launch {
+            var previousEligible: Map<Long, String> = emptyMap()
+            var initialized = false
+            repository.coursesWithSections.collect { active ->
+                val eligible = active
+                    .filter { !it.course.isArchived && it.course.isSelectedForGeneration }
+                    .associate { it.course.id to it.course.name }
+                val excludedNow = _excludedPlannerCourseIds.value
+                val previousSelectedIds = previousEligible.keys - excludedNow
+                val droppedSelected = previousEligible.filterKeys { id ->
+                    id !in eligible.keys && id !in excludedNow
+                }
+                if (droppedSelected.isNotEmpty()) {
+                    _unavailablePlannerSelection.update { it + droppedSelected }
+                    _excludedPlannerCourseIds.update { it - droppedSelected.keys }
+                }
+                if (eligible.isNotEmpty()) {
+                    _unavailablePlannerSelection.update { it - eligible.keys }
+                }
+                val currentSelectedIds = eligible.keys - _excludedPlannerCourseIds.value
+                if (initialized && previousSelectedIds != currentSelectedIds) {
+                    rerunScheduleGeneratorIfGenerated()
+                }
+                previousEligible = eligible
+                initialized = true
             }
         }
     }
@@ -1833,15 +1878,39 @@ class CoursePlannerViewModel @Inject constructor(
     fun toggleCourseSelectedForGeneration(courseId: Long, isSelected: Boolean) {
         launchDbWrite(onErrorMessage = { "تغییر وضعیت انتخاب درس برای برنامه‌ساز ناموفق بود." }) {
             repository.toggleCourseSelectedForGeneration(courseId, isSelected)
-            rerunScheduleGeneratorIfGenerated()
         }
     }
 
     fun setAllCoursesSelectedForGeneration(isSelected: Boolean) {
         launchDbWrite(onErrorMessage = { "تغییر وضعیت انتخاب دروس برای برنامه‌ساز ناموفق بود." }) {
             repository.setAllActiveCoursesSelectedForGeneration(isSelected)
-            rerunScheduleGeneratorIfGenerated()
         }
+    }
+
+    /** Picker checkbox: toggles the runtime planner selection, not eligibility. */
+    fun setPlannerCourseSelected(courseId: Long, isSelected: Boolean) {
+        val course = coursesWithSections.value.firstOrNull { it.course.id == courseId } ?: return
+        if (course.course.isArchived || !course.course.isSelectedForGeneration) return
+        _excludedPlannerCourseIds.update { excluded ->
+            if (isSelected) excluded - courseId else excluded + courseId
+        }
+        rerunScheduleGeneratorIfGenerated()
+    }
+
+    /** Picker bulk action across every active, eligible course. */
+    fun setAllPlannerCoursesSelected(isSelected: Boolean) {
+        val eligibleIds = coursesWithSections.value
+            .filter { !it.course.isArchived && it.course.isSelectedForGeneration }
+            .map { it.course.id }
+            .toSet()
+        _excludedPlannerCourseIds.update { excluded ->
+            if (isSelected) emptySet() else excluded + eligibleIds
+        }
+        rerunScheduleGeneratorIfGenerated()
+    }
+
+    fun dismissPlannerSelectionNotice() {
+        _unavailablePlannerSelection.value = emptyMap()
     }
 
     fun toggleSectionEnrolled(section: SectionWithDetails, isEnrolled: Boolean) {
@@ -1877,13 +1946,36 @@ class CoursePlannerViewModel @Inject constructor(
                 showError("خواندن اطلاعات دروس برای ساخت برنامه ناموفق بود.")
                 return@launch
             }
-            val courses = activeCourses.filter { it.course.isSelectedForGeneration }
+            val activeOnly = activeCourses.filter { !it.course.isArchived }
+            val selectedIds = activeOnly
+                .filter {
+                    it.course.isSelectedForGeneration &&
+                        it.course.id !in _excludedPlannerCourseIds.value
+                }
+                .map { it.course.id }
+                .toSet()
+            lastGeneratedCourseIds = selectedIds
+            val courses = activeOnly.filter { it.course.id in selectedIds }
             if (courses.isEmpty()) {
                 _generationState.value = GenerationState(
                     isGenerated = true,
                     combinations = emptyList(),
                     rawCombinations = emptyList(),
-                    message = "هیچ درسی برای ساخت برنامه انتخاب نشده است. از فهرست «دروس هدف» دست‌کم یک درس را انتخاب کنید."
+                    message = "هیچ درسی برای ساخت برنامه انتخاب نشده است. از «انتخاب درس‌ها» دست‌کم یک درس را انتخاب کنید."
+                )
+                return@launch
+            }
+            // Revalidate before running: every selected course must still be
+            // eligible (already filtered) and have at least one group.
+            val missingGroups = courses.filter { it.sections.isEmpty() }
+            if (missingGroups.isNotEmpty()) {
+                _generationState.value = GenerationState(
+                    isGenerated = true,
+                    combinations = emptyList(),
+                    rawCombinations = emptyList(),
+                    message = "برای ساخت برنامه این درس‌ها گروهی برای زمان‌بندی ندارند: " +
+                        missingGroups.joinToString("، ") { it.course.name } +
+                        ". برای هر درس دست‌کم یک گروه تعریف کن یا آن را از انتخاب خارج کن."
                 )
                 return@launch
             }
@@ -2107,7 +2199,8 @@ class CoursePlannerViewModel @Inject constructor(
             schedule = scored.schedule,
             replacesExisting = existing.isNotEmpty(),
             existingCourseNames = existing.map { it.course.name }.distinct(),
-            newCourseNames = scored.schedule.map { it.course.name }.distinct()
+            newCourseNames = scored.schedule.map { it.course.name }.distinct(),
+            requiredCourseIds = lastGeneratedCourseIds
         )
     }
 
@@ -2126,7 +2219,12 @@ class CoursePlannerViewModel @Inject constructor(
         _isSavingSchedule.value = true
         viewModelScope.launch {
             try {
-                when (val applied = repository.applySchedule(preview.schedule)) {
+                when (
+                    val applied = repository.applySchedule(
+                        preview.schedule,
+                        preview.requiredCourseIds.takeIf { it.isNotEmpty() }
+                    )
+                ) {
                     CourseRepository.ApplyScheduleResult.Success -> {
                         showInfo("برنامه با موفقیت ذخیره شد و به‌عنوان برنامهٔ هفتگی فعال شد.")
                         _pendingApply.value = null
@@ -2174,7 +2272,12 @@ class CoursePlannerViewModel @Inject constructor(
             return
         }
         launchDbWrite(onErrorMessage = { "اعمال برنامه ناموفق بود؛ لطفاً دوباره تلاش کنید." }) {
-            when (val applied = repository.applySchedule(scheduleToApply)) {
+            when (
+                val applied = repository.applySchedule(
+                    scheduleToApply,
+                    lastGeneratedCourseIds.takeIf { it.isNotEmpty() }
+                )
+            ) {
                 CourseRepository.ApplyScheduleResult.Success -> {
                     showInfo("برنامه بهینه رتبه ${state.currentIndex + 1} با موفقیت به عنوان برنامه هفتگی اعمال شد.")
                     _currentDestination.value = AppDestination.HOME
@@ -3637,10 +3740,31 @@ class CoursePlannerViewModel @Inject constructor(
         scheduleStatusFlow,
     ) { context, status -> context to status }
 
+    private data class ScheduleSelectionSlice(
+        val excludedCourseIds: Set<Long>,
+        val unavailableSelectionNames: List<String>,
+    )
+
+    private val scheduleSelectionFlow = combine(
+        _excludedPlannerCourseIds,
+        _unavailablePlannerSelection,
+    ) { excluded, unavailable ->
+        ScheduleSelectionSlice(excluded, unavailable.values.toList())
+    }
+
     val scheduleUiState: StateFlow<ScheduleUiState> = combine(
         scheduleCoreFlow,
         scheduleContextWithStatusFlow,
-    ) { core, (context, status) ->
+        scheduleSelectionFlow,
+    ) { core, (context, status), selection ->
+        val selectedIds = core.coursesWithSections
+            .filter {
+                !it.course.isArchived &&
+                    it.course.isSelectedForGeneration &&
+                    it.course.id !in selection.excludedCourseIds
+            }
+            .map { it.course.id }
+            .toSet()
         ScheduleUiState(
             generationState = core.generationState,
             isGenerating = core.isGenerating,
@@ -3651,6 +3775,8 @@ class CoursePlannerViewModel @Inject constructor(
             optimizationPreference = core.optimizationPreference,
             plannerConstraints = core.plannerConstraints,
             coursesWithSections = core.coursesWithSections,
+            selectedCourseIds = selectedIds,
+            unavailableSelectionNames = selection.unavailableSelectionNames,
             enrolledSections = status.enrolledSections,
             preferences = context.preferences,
             attendanceRecords = context.attendanceRecords,
@@ -3675,10 +3801,11 @@ class CoursePlannerViewModel @Inject constructor(
             ScheduleEvent.RequestApplyGeneratedSchedule -> requestApplyCurrentGeneratedSchedule()
             ScheduleEvent.ConfirmApplyGeneratedSchedule -> confirmApplyPendingSchedule()
             ScheduleEvent.DismissApplyPreview -> dismissApplyPreview()
-            is ScheduleEvent.SetCourseSelectedForGeneration ->
-                toggleCourseSelectedForGeneration(event.courseId, event.isSelected)
-            is ScheduleEvent.SetAllCoursesSelectedForGeneration ->
-                setAllCoursesSelectedForGeneration(event.isSelected)
+            is ScheduleEvent.SetPlannerCourseSelected ->
+                setPlannerCourseSelected(event.courseId, event.isSelected)
+            is ScheduleEvent.SetAllPlannerCoursesSelected ->
+                setAllPlannerCoursesSelected(event.isSelected)
+            ScheduleEvent.DismissPlannerSelectionNotice -> dismissPlannerSelectionNotice()
             is ScheduleEvent.AdjustCurrentGroup -> adjustCurrentGroup(event.courseId, event.sectionId)
             is ScheduleEvent.AddBlockedSlot ->
                 addBlockedSlot(event.dayOfWeek, event.startTime, event.endTime)

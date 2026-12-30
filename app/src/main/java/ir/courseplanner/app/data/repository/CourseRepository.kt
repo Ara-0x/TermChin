@@ -707,12 +707,28 @@ class CourseRepository(
      * would silently remove those courses (the generator reports such courses in
      * `ScheduleSearchResult.skippedCourses` and refuses to apply them).
      */
-    suspend fun applySchedule(sections: List<SectionWithDetails>): ApplyScheduleResult = db.withTransaction {
+    suspend fun applySchedule(
+        sections: List<SectionWithDetails>,
+        requiredCourseIds: Set<Long>? = null,
+    ): ApplyScheduleResult = db.withTransaction {
         if (sections.isEmpty()) return@withTransaction ApplyScheduleResult.Empty
         val uniqueSections = sections.distinctBy { it.section.id }
-        val selected = courseDao.getCoursesSelectedForGenerationOnce()
         val coveredCourseIds = uniqueSections.map { it.course.id }.toSet()
-        val missing = selected.filterNot { coveredCourseIds.contains(it.id) }.map { it.name }
+        val missing: List<String> = if (requiredCourseIds != null) {
+            requiredCourseIds.mapNotNull { courseId ->
+                val course = courseDao.getCourseById(courseId)
+                when {
+                    course == null -> "درس حذف‌شده"
+                    course.isArchived -> course.name
+                    courseId !in coveredCourseIds -> course.name
+                    else -> null
+                }
+            }
+        } else {
+            courseDao.getCoursesSelectedForGenerationOnce()
+                .filterNot { coveredCourseIds.contains(it.id) }
+                .map { it.name }
+        }
         if (missing.isNotEmpty()) {
             return@withTransaction ApplyScheduleResult.Incomplete(missing)
         }

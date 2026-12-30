@@ -96,10 +96,16 @@ internal fun ScheduleContent(
     var attendanceTarget by remember { mutableStateOf<TimetableItem?>(null) }
     var showConstraintsSheet by remember { mutableStateOf(false) }
     var showExplanationSheet by remember { mutableStateOf(false) }
-    val selectedCourses = coursesWithSections.filter { it.course.isSelectedForGeneration }
+    val selectedCourses = coursesWithSections.filter {
+        !it.course.isArchived &&
+            it.course.isSelectedForGeneration &&
+            it.course.id in state.selectedCourseIds
+    }
     val validSelectedCount = selectedCourses.count { it.sections.isNotEmpty() }
+    val missingSelectedCourses = selectedCourses.filter { it.sections.isEmpty() }
     val selectedCredits = selectedCourses.sumOf { it.course.credits }
-    val canGenerate = validSelectedCount > 0 && !isGenerating && !state.isSaving
+    val selectionReady = selectedCourses.isNotEmpty() && missingSelectedCourses.isEmpty()
+    val canGenerate = selectionReady && !isGenerating && !state.isSaving
     val scrollState = rememberScrollState()
 
     val resultParity = remember(
@@ -121,6 +127,8 @@ internal fun ScheduleContent(
             hasGenerated = generationState.isGenerated,
             canGenerate = canGenerate,
             constraintCount = plannerConstraints.activeConstraintCount,
+            selectedCount = selectedCourses.size,
+            missingGroupNames = missingSelectedCourses.map { it.course.name },
             onGenerate = { onEvent(ScheduleEvent.Generate) }
         )
     }
@@ -151,11 +159,16 @@ internal fun ScheduleContent(
     val targetsCard: @Composable () -> Unit = {
         ScheduleTargetsCard(
             courses = coursesWithSections,
+            selectedCourseIds = state.selectedCourseIds,
+            unavailableSelectionNames = state.unavailableSelectionNames,
             onToggleCourse = { courseId, isSelected ->
-                onEvent(ScheduleEvent.SetCourseSelectedForGeneration(courseId, isSelected))
+                onEvent(ScheduleEvent.SetPlannerCourseSelected(courseId, isSelected))
             },
             onSelectAll = { isSelected ->
-                onEvent(ScheduleEvent.SetAllCoursesSelectedForGeneration(isSelected))
+                onEvent(ScheduleEvent.SetAllPlannerCoursesSelected(isSelected))
+            },
+            onDismissUnavailableNotice = {
+                onEvent(ScheduleEvent.DismissPlannerSelectionNotice)
             },
             onNavigateCourses = { onEvent(ScheduleEvent.Navigate(AppDestination.COURSES)) }
         )

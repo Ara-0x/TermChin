@@ -1,6 +1,6 @@
 package ir.courseplanner.app.ui.screens.schedule
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -16,25 +16,35 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -60,6 +70,7 @@ import ir.courseplanner.app.engine.OptimizationPreference
 import ir.courseplanner.app.engine.PlannerConstraints
 import ir.courseplanner.app.ui.components.ActiveConstraintChips
 import ir.courseplanner.app.ui.components.ConstraintCountBadge
+import ir.courseplanner.app.ui.courseMatchesSearch
 import ir.courseplanner.app.ui.presentation.schedule.ScheduleEvent
 import ir.courseplanner.app.ui.theme.AuroraCard
 import ir.courseplanner.app.ui.theme.AuroraSurface
@@ -158,25 +169,45 @@ internal fun ScheduleSummaryCard(
 }
 
 /**
- * Target courses: every active (non-archived) course with a toggle, units,
- * group count / missing-group flag, expandable group & session details, plus
- * bulk select/deselect. Courses without groups stay visibly flagged and are
- * never invented or hidden.
+ * Compact planner course picker. Collapsed by default: the full active course
+ * list is never rendered outside the bounded picker panel. The persisted
+ * «در برنامه‌ساز» flag on Courses stays the eligibility control; checkbox
+ * selection here is a runtime choice for this planning session and never
+ * enrolls anything into the weekly timetable.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ScheduleTargetsCard(
     courses: List<CourseWithSections>,
+    selectedCourseIds: Set<Long>,
+    unavailableSelectionNames: List<String>,
     onToggleCourse: (Long, Boolean) -> Unit,
     onSelectAll: (Boolean) -> Unit,
+    onDismissUnavailableNotice: () -> Unit,
     onNavigateCourses: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val selected = courses.filter { it.course.isSelectedForGeneration }
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    BackHandler(enabled = expanded) { expanded = false }
+
+    val activeCourses = remember(courses) { courses.filter { !it.course.isArchived } }
+    val eligibleCourses = remember(activeCourses) {
+        activeCourses.filter { it.course.isSelectedForGeneration }
+    }
+    val selected = remember(activeCourses, selectedCourseIds) {
+        activeCourses.filter { it.course.id in selectedCourseIds }
+    }
+    val selectedCredits = selected.sumOf { it.course.credits }
     val validSelectedCount = selected.count { it.sections.isNotEmpty() }
     val missingSelected = selected.filter { it.sections.isEmpty() }
-    val allSelected = courses.isNotEmpty() && courses.all { it.course.isSelectedForGeneration }
-    val noneSelected = courses.none { it.course.isSelectedForGeneration }
+    val canSelectAll = eligibleCourses.any { it.course.id !in selectedCourseIds }
+    val noneSelected = eligibleCourses.none { it.course.id in selectedCourseIds }
+    val hasUnavailableCourses = activeCourses.any { !it.course.isSelectedForGeneration }
+    val filteredCourses = remember(activeCourses, searchQuery) {
+        if (searchQuery.isBlank()) activeCourses
+        else activeCourses.filter { courseMatchesSearch(it, searchQuery) }
+    }
 
     AuroraCard(
         modifier = modifier.fillMaxWidth(),
@@ -200,16 +231,31 @@ internal fun ScheduleTargetsCard(
                     modifier = Modifier.size(18.dp)
                 )
                 Text(
-                    text = stringResource(R.string.schedule_section_targets),
+                    text = stringResource(
+                        if (expanded) R.string.schedule_targets_picker_open
+                        else R.string.schedule_section_targets
+                    ),
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier
                         .weight(1f)
                         .semantics { heading() }
                 )
+                if (expanded) {
+                    IconButton(
+                        onClick = { expanded = false },
+                        modifier = Modifier.testTag("schedule_targets_close_button")
+                    ) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = stringResource(R.string.schedule_targets_picker_close),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
 
-            if (courses.isEmpty()) {
+            if (activeCourses.isEmpty()) {
                 Text(
                     text = stringResource(R.string.schedule_targets_empty),
                     style = MaterialTheme.typography.bodySmall,
@@ -228,7 +274,161 @@ internal fun ScheduleTargetsCard(
                         fontWeight = FontWeight.SemiBold
                     )
                 }
+            } else if (!expanded) {
+                // Collapsed summary stays compact: counts, notices, one clear
+                // entry point and optional removable chips — never the list.
+                Text(
+                    text = stringResource(
+                        R.string.schedule_targets_collapsed_summary,
+                        fa(selected.size),
+                        fa(selectedCredits)
+                    ),
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.testTag("schedule_targets_summary")
+                )
+                if (selected.isNotEmpty()) {
+                    Text(
+                        text = stringResource(
+                            R.string.schedule_targets_summary_valid,
+                            fa(validSelectedCount),
+                            fa(missingSelected.size)
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("schedule_targets_panel_summary")
+                    )
+                }
+                UnavailableSelectionNotice(
+                    names = unavailableSelectionNames,
+                    onDismiss = onDismissUnavailableNotice
+                )
+                MissingGroupsNotice(missingSelected = missingSelected)
+                OutlinedButton(
+                    onClick = { expanded = true },
+                    shape = TermChinDesign.ControlShape,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("schedule_targets_open_button")
+                ) {
+                    Icon(
+                        Icons.Default.Search,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.schedule_targets_picker_open),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (selected.isNotEmpty()) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        selected.take(6).forEach { cws ->
+                            SelectedCourseChip(
+                                cws = cws,
+                                onRemove = { onToggleCourse(cws.course.id, false) }
+                            )
+                        }
+                        if (selected.size > 6) {
+                            InfoPill(
+                                text = stringResource(
+                                    R.string.schedule_targets_more_selected,
+                                    fa(selected.size - 6)
+                                ),
+                                background = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                                foreground = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
             } else {
+                // Expanded picker panel: search + bulk actions + bounded,
+                // virtualized list with compact rows and group previews.
+                Text(
+                    text = stringResource(
+                        R.string.schedule_targets_collapsed_summary,
+                        fa(selected.size),
+                        fa(selectedCredits)
+                    ),
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.testTag("schedule_targets_summary")
+                )
+                Text(
+                    text = stringResource(
+                        R.string.schedule_targets_summary_valid,
+                        fa(validSelectedCount),
+                        fa(missingSelected.size)
+                    ) + " • " + stringResource(
+                        R.string.schedule_targets_eligible_summary,
+                        fa(eligibleCourses.size)
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("schedule_targets_panel_summary")
+                )
+                UnavailableSelectionNotice(
+                    names = unavailableSelectionNames,
+                    onDismiss = onDismissUnavailableNotice
+                )
+                MissingGroupsNotice(missingSelected = missingSelected)
+                TextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("schedule_targets_search_input"),
+                    placeholder = {
+                        Text(
+                            text = stringResource(R.string.schedule_targets_search_placeholder),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Default.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    trailingIcon = {
+                        if (searchQuery.isNotBlank()) {
+                            IconButton(
+                                onClick = { searchQuery = "" },
+                                modifier = Modifier.testTag("schedule_targets_search_clear")
+                            ) {
+                                Icon(
+                                    Icons.Default.Clear,
+                                    contentDescription = stringResource(R.string.schedule_targets_search_clear)
+                                )
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                        disabledIndicatorColor = Color.Transparent,
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        cursorColor = MaterialTheme.colorScheme.primary
+                    ),
+                    shape = TermChinDesign.ControlShape
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -236,7 +436,7 @@ internal fun ScheduleTargetsCard(
                 ) {
                     TextButton(
                         onClick = { onSelectAll(true) },
-                        enabled = !allSelected,
+                        enabled = canSelectAll,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                         modifier = Modifier.testTag("schedule_select_all")
                     ) {
@@ -251,66 +451,182 @@ internal fun ScheduleTargetsCard(
                         Text(stringResource(R.string.schedule_targets_deselect_all))
                     }
                 }
-
-                Text(
-                    text = stringResource(
-                        R.string.schedule_targets_summary_valid,
-                        fa(validSelectedCount),
-                        fa(missingSelected.size)
-                    ),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.testTag("schedule_targets_summary")
-                )
-
-                if (missingSelected.isNotEmpty()) {
-                    AuroraSurface(
-                        shape = TermChinDesign.ControlShape,
-                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f)),
+                if (hasUnavailableCourses) {
+                    Text(
+                        text = stringResource(R.string.schedule_targets_unavailable_hint),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("schedule_targets_disabled_hint")
+                    )
+                }
+                if (filteredCourses.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.schedule_targets_search_empty),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("schedule_targets_missing_notice")
+                            .padding(vertical = 16.dp)
+                            .testTag("schedule_targets_empty_search")
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 340.dp)
+                            .testTag("schedule_targets_list"),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.Top,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.Warning,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = stringResource(
-                                    R.string.schedule_targets_no_groups_hint,
-                                    missingSelected.joinToString("، ") { it.course.name }
-                                ),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer
+                        items(filteredCourses, key = { it.course.id }) { cws ->
+                            TargetCourseRow(
+                                cws = cws,
+                                eligible = cws.course.isSelectedForGeneration,
+                                selected = cws.course.isSelectedForGeneration &&
+                                    cws.course.id in selectedCourseIds,
+                                onToggle = { checked -> onToggleCourse(cws.course.id, checked) }
                             )
                         }
                     }
                 }
-
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    courses.forEach { cws ->
-                        TargetCourseRow(
-                            cws = cws,
-                            onToggle = { checked -> onToggleCourse(cws.course.id, checked) }
-                        )
-                    }
-                }
-
                 Text(
                     text = stringResource(R.string.schedule_targets_archived_hint),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                TextButton(
+                    onClick = onNavigateCourses,
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                    modifier = Modifier.testTag("schedule_targets_manage_courses")
+                ) {
+                    Text(
+                        text = stringResource(R.string.schedule_targets_manage_courses),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UnavailableSelectionNotice(
+    names: List<String>,
+    onDismiss: () -> Unit
+) {
+    if (names.isEmpty()) return
+    AuroraSurface(
+        shape = TermChinDesign.ControlShape,
+        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("schedule_selection_unavailable_notice")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                Icons.Default.Warning,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = stringResource(
+                    R.string.schedule_targets_selection_dropped,
+                    names.joinToString("، ")
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(
+                onClick = onDismiss,
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                modifier = Modifier.testTag("schedule_selection_notice_dismiss")
+            ) {
+                Text(
+                    text = stringResource(R.string.schedule_targets_dismiss_notice),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MissingGroupsNotice(missingSelected: List<CourseWithSections>) {
+    if (missingSelected.isEmpty()) return
+    AuroraSurface(
+        shape = TermChinDesign.ControlShape,
+        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("schedule_targets_missing_notice")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                Icons.Default.Warning,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = stringResource(
+                    R.string.schedule_targets_no_groups_hint,
+                    missingSelected.joinToString("، ") { it.course.name }
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onErrorContainer
+            )
+        }
+    }
+}
+
+@Composable
+private fun SelectedCourseChip(
+    cws: CourseWithSections,
+    onRemove: () -> Unit
+) {
+    AuroraSurface(
+        shape = TermChinDesign.PillShape,
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+        border = null,
+        modifier = Modifier.testTag("schedule_selected_chip_${cws.course.id}")
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = cws.course.name,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 150.dp)
+            )
+            IconButton(
+                onClick = onRemove,
+                modifier = Modifier
+                    .size(26.dp)
+                    .testTag("schedule_selected_chip_remove_${cws.course.id}")
+            ) {
+                Icon(
+                    Icons.Default.Close,
+                    contentDescription = stringResource(
+                        R.string.schedule_targets_chip_remove,
+                        cws.course.name
+                    ),
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(13.dp)
                 )
             }
         }
@@ -321,20 +637,21 @@ internal fun ScheduleTargetsCard(
 @Composable
 private fun TargetCourseRow(
     cws: CourseWithSections,
+    eligible: Boolean,
+    selected: Boolean,
     onToggle: (Boolean) -> Unit
 ) {
     val hasGroups = cws.sections.isNotEmpty()
-    val selected = cws.course.isSelectedForGeneration
     var expanded by rememberSaveable(cws.course.id) { mutableStateOf(false) }
 
     AuroraSurface(
         shape = TermChinDesign.ControlShape,
-        color = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+        color = when {
+            !eligible -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
+            selected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
         },
-        border = if (selected) {
+        border = if (eligible && selected) {
             BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
         } else {
             null
@@ -346,7 +663,7 @@ private fun TargetCourseRow(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 2.dp, end = 10.dp, top = 2.dp, bottom = 6.dp),
+                .padding(start = 2.dp, end = 10.dp, top = 2.dp, bottom = 4.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Row(
@@ -354,19 +671,24 @@ private fun TargetCourseRow(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Checkbox(
-                    checked = selected,
+                    checked = eligible && selected,
                     onCheckedChange = onToggle,
+                    enabled = eligible,
                     modifier = Modifier.testTag("schedule_target_toggle_${cws.course.id}")
                 )
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
                         text = cws.course.name,
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
+                        color = if (eligible) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     FlowRow(
@@ -395,6 +717,14 @@ private fun TargetCourseRow(
                                 tag = "schedule_target_no_groups_${cws.course.id}"
                             )
                         }
+                        if (!eligible) {
+                            InfoPill(
+                                text = stringResource(R.string.schedule_targets_unavailable),
+                                background = MaterialTheme.colorScheme.surface,
+                                foreground = MaterialTheme.colorScheme.onSurfaceVariant,
+                                tag = "schedule_target_unavailable_${cws.course.id}"
+                            )
+                        }
                     }
                 }
             }
@@ -408,8 +738,10 @@ private fun TargetCourseRow(
                 ) {
                     TextButton(
                         onClick = { expanded = !expanded },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        modifier = Modifier.testTag("schedule_targets_groups_toggle_${cws.course.id}")
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier
+                            .heightIn(min = 32.dp)
+                            .testTag("schedule_targets_groups_toggle_${cws.course.id}")
                     ) {
                         Text(
                             text = stringResource(
@@ -420,7 +752,7 @@ private fun TargetCourseRow(
                         )
                     }
                 }
-                AnimatedVisibility(visible = expanded) {
+                if (expanded) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -441,6 +773,7 @@ private fun TargetCourseRow(
         }
     }
 }
+
 
 @Composable
 private fun GroupPreviewCard(sws: SectionWithSessions) {
@@ -800,7 +1133,9 @@ internal fun ScheduleGenerateSection(
     canGenerate: Boolean,
     constraintCount: Int,
     onGenerate: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    selectedCount: Int = 0,
+    missingGroupNames: List<String> = emptyList()
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -840,11 +1175,19 @@ internal fun ScheduleGenerateSection(
                 modifier = Modifier.testTag("generate_schedules_badge")
             )
         }
-        if (!canGenerate && !isGenerating) {
+        val selectionImpossible = selectedCount == 0 || missingGroupNames.isNotEmpty()
+        if (selectionImpossible && !isGenerating) {
             Text(
-                text = stringResource(R.string.schedule_generate_needs_course),
+                text = if (selectedCount == 0) {
+                    stringResource(R.string.schedule_generate_no_selection)
+                } else {
+                    stringResource(
+                        R.string.schedule_generate_missing_groups,
+                        missingGroupNames.joinToString("، ")
+                    )
+                },
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.testTag("schedule_generate_needs_course")
             )
         }

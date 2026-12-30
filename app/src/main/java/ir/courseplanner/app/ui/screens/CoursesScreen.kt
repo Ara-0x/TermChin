@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,7 +29,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.Sort
@@ -310,628 +308,641 @@ internal fun CoursesContent(
                         .padding(horizontal = 16.dp),
                 )
             } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 16.dp)
-                ) {
-                    // Masthead: title + honest summary + prominent Add Course.
-                    Column(modifier = Modifier.padding(top = 8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "دروس من",
-                                    style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.ExtraBold),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "مدیریت دروس، گروه‌ها و جزوه‌های ترم",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Button(
-                                onClick = {
-                                    onEvent(CoursesEvent.ClearCourseFormFeedback)
-                                    showAddCourseDialog = true
-                                },
-                                shape = TermChinDesign.ControlShape,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier
-                                    .height(TermChinDesign.MinTouchHeight)
-                                    .testTag("add_course_button")
-                            ) {
-                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "افزودن درس",
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            SummaryChip(
-                                icon = Icons.Default.School,
-                                text = "${JalaliDate.toFaDigits(myActiveCourses.size)} درس فعال",
-                                tag = "summary_courses"
-                            )
-                            SummaryChip(
-                                icon = Icons.AutoMirrored.Filled.MenuBook,
-                                text = "${JalaliDate.toFaDigits(myUnits)} واحد",
-                                tag = "summary_units"
-                            )
-                            SummaryChip(
-                                icon = Icons.Default.Event,
-                                text = "${JalaliDate.toFaDigits(timetableCount)} در برنامه هفتگی",
-                                tag = "summary_timetable"
-                            )
-                            SummaryChip(
-                                icon = Icons.Default.Archive,
-                                text = "${JalaliDate.toFaDigits(archivedCount)} آرشیو",
-                                tag = "summary_archived",
-                                highlighted = statusFilter == CourseStatusFilter.ARCHIVED,
-                                onClick = { onEvent(CoursesEvent.SetStatusFilter(CourseStatusFilter.ARCHIVED)) }
-                            )
-                        }
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val columns = when {
+                        maxWidth >= 1080.dp -> 3
+                        maxWidth >= 700.dp -> 2
+                        else -> 1
                     }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    // Search + advanced filter toggle
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    val gridState = rememberLazyGridState()
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(columns),
+                        state = gridState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("courses_grid"),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = 8.dp,
+                            bottom = 112.dp
+                        )
                     ) {
-                        TextField(
-                            value = searchQuery,
-                            onValueChange = { onEvent(CoursesEvent.SearchQueryChange(it)) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("course_search_input"),
-                            placeholder = {
-                                Text(
-                                    "نام، کد، دانشکده، استاد یا گروه...",
-                                    fontSize = 12.5.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Default.Search,
-                                    contentDescription = "جست‌وجوی درس",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            },
-                            trailingIcon = {
-                                if (searchQuery.isNotBlank()) {
-                                    IconButton(onClick = { onEvent(CoursesEvent.SearchQueryChange("")) }) {
-                                        Icon(Icons.Default.Clear, contentDescription = "پاک کردن جست‌وجو")
+                        item(
+                            key = "courses_header",
+                            span = { GridItemSpan(maxLineSpan) }
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                // Masthead: title + honest summary + prominent Add Course.
+                                Column(modifier = Modifier.padding(top = 8.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "دروس من",
+                                                style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "مدیریت دروس، گروه‌ها و جزوه‌های ترم",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Button(
+                                            onClick = {
+                                                onEvent(CoursesEvent.ClearCourseFormFeedback)
+                                                showAddCourseDialog = true
+                                            },
+                                            shape = TermChinDesign.ControlShape,
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                            modifier = Modifier
+                                                .height(TermChinDesign.MinTouchHeight)
+                                                .testTag("add_course_button")
+                                        ) {
+                                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = "افزودن درس",
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    FlowRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        SummaryChip(
+                                            icon = Icons.Default.School,
+                                            text = "${JalaliDate.toFaDigits(myActiveCourses.size)} درس فعال",
+                                            tag = "summary_courses"
+                                        )
+                                        SummaryChip(
+                                            icon = Icons.AutoMirrored.Filled.MenuBook,
+                                            text = "${JalaliDate.toFaDigits(myUnits)} واحد",
+                                            tag = "summary_units"
+                                        )
+                                        SummaryChip(
+                                            icon = Icons.Default.Event,
+                                            text = "${JalaliDate.toFaDigits(timetableCount)} در برنامه هفتگی",
+                                            tag = "summary_timetable"
+                                        )
+                                        SummaryChip(
+                                            icon = Icons.Default.Archive,
+                                            text = "${JalaliDate.toFaDigits(archivedCount)} آرشیو",
+                                            tag = "summary_archived",
+                                            highlighted = statusFilter == CourseStatusFilter.ARCHIVED,
+                                            onClick = { onEvent(CoursesEvent.SetStatusFilter(CourseStatusFilter.ARCHIVED)) }
+                                        )
                                     }
                                 }
-                            },
-                            singleLine = true,
-                            colors = TextFieldDefaults.colors(
-                                focusedContainerColor = MaterialTheme.colorScheme.surface,
-                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                                focusedIndicatorColor = Color.Transparent,
-                                unfocusedIndicatorColor = Color.Transparent,
-                                disabledIndicatorColor = Color.Transparent,
-                                focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                                unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                                cursorColor = MaterialTheme.colorScheme.primary
-                            ),
-                            shape = TermChinDesign.ControlShape
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(TermChinDesign.MinTouchHeight)
-                                .clip(TermChinDesign.ControlShape)
-                                .background(
-                                    if (activeFilterCount > 0) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
-                                )
-                                .clickable { showAdvancedFilters = !showAdvancedFilters }
-                                .testTag("course_filter_button"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                Icons.Default.FilterList,
-                                contentDescription = if (showAdvancedFilters) "بستن فیلترهای پیشرفته" else "فیلترهای پیشرفته",
-                                tint = if (activeFilterCount > 0) MaterialTheme.colorScheme.onPrimary
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            if (activeFilterCount > 0) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(4.dp)
-                                        .size(16.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.onPrimary),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = JalaliDate.toFaDigits(activeFilterCount),
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                        }
-                    }
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                                Spacer(modifier = Modifier.height(10.dp))
 
-                    // Scope chips (all courses / timetable / archive ...)
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(0.dp)
-                    ) {
-                        val scopes = CourseStatusFilter.activeScopes + CourseStatusFilter.ARCHIVED
-                        scopes.forEach { scope ->
-                            val selected = statusFilter == scope
-                            val label = if (scope == CourseStatusFilter.ARCHIVED) {
-                                "${scope.titleFa} (${JalaliDate.toFaDigits(archivedCount)})"
-                            } else scope.titleFa
-                            FilterChip(
-                                selected = selected,
-                                onClick = { onEvent(CoursesEvent.SetStatusFilter(scope)) },
-                                label = {
-                                    Text(
-                                        text = label,
-                                        fontSize = 12.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                },
-                                shape = TermChinDesign.PillShape,
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                                ),
-                                modifier = Modifier.testTag("status_filter_${scope.name}")
-                            )
-                        }
-                    }
-
-                    // Collapsible advanced filters
-                    AnimatedVisibility(
-                        visible = showAdvancedFilters,
-                        enter = fadeIn(),
-                        exit = fadeOut()
-                    ) {
-                        AuroraCard(
-                            shape = TermChinDesign.CardShape,
-                            tone = AuroraTone.Glass,
-                            contentPadding = PaddingValues(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 6.dp)
-                                .testTag("course_advanced_filters")
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 280.dp)
-                                    .verticalScroll(rememberScrollState()),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
+                                // Search + advanced filter toggle
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Text(
-                                        text = "فیلترهای پیشرفته",
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.weight(1f)
+                                    TextField(
+                                        value = searchQuery,
+                                        onValueChange = { onEvent(CoursesEvent.SearchQueryChange(it)) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("course_search_input"),
+                                        placeholder = {
+                                            Text(
+                                                "نام، کد، دانشکده، استاد یا گروه...",
+                                                fontSize = 12.5.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Default.Search,
+                                                contentDescription = "جست‌وجوی درس",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        },
+                                        trailingIcon = {
+                                            if (searchQuery.isNotBlank()) {
+                                                IconButton(onClick = { onEvent(CoursesEvent.SearchQueryChange("")) }) {
+                                                    Icon(Icons.Default.Clear, contentDescription = "پاک کردن جست‌وجو")
+                                                }
+                                            }
+                                        },
+                                        singleLine = true,
+                                        colors = TextFieldDefaults.colors(
+                                            focusedContainerColor = MaterialTheme.colorScheme.surface,
+                                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                                            focusedIndicatorColor = Color.Transparent,
+                                            unfocusedIndicatorColor = Color.Transparent,
+                                            disabledIndicatorColor = Color.Transparent,
+                                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                            cursorColor = MaterialTheme.colorScheme.primary
+                                        ),
+                                        shape = TermChinDesign.ControlShape
                                     )
-                                    Text(
-                                        text = "${JalaliDate.toFaDigits(filteredCourses.size)} نتیجه",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.testTag("filter_result_count")
-                                    )
-                                    if (activeFilterCount > 0 || searchQuery.isNotBlank()) {
-                                        TextButton(
-                                            onClick = { onEvent(CoursesEvent.ClearCourseFilters) },
-                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
-                                        ) {
-                                            Text("بازنشانی", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(TermChinDesign.MinTouchHeight)
+                                            .clip(TermChinDesign.ControlShape)
+                                            .background(
+                                                if (activeFilterCount > 0) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                                            )
+                                            .clickable { showAdvancedFilters = !showAdvancedFilters }
+                                            .testTag("course_filter_button"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Default.FilterList,
+                                            contentDescription = if (showAdvancedFilters) "بستن فیلترهای پیشرفته" else "فیلترهای پیشرفته",
+                                            tint = if (activeFilterCount > 0) MaterialTheme.colorScheme.onPrimary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        if (activeFilterCount > 0) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(4.dp)
+                                                    .size(16.dp)
+                                                    .clip(CircleShape)
+                                                    .background(MaterialTheme.colorScheme.onPrimary),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = JalaliDate.toFaDigits(activeFilterCount),
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
                                         }
                                     }
                                 }
 
-                                FilterLabelRow(label = "وضعیت گروه")
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                Spacer(modifier = Modifier.height(8.dp))
+
+                                // Scope chips (all courses / timetable / archive ...)
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(0.dp)
                                 ) {
-                                    CourseGroupFilter.values().forEach { filter ->
-                                        SelectChip(
-                                            label = filter.titleFa,
-                                            selected = groupFilter == filter,
-                                            onClick = { onEvent(CoursesEvent.SetGroupFilter(filter)) },
-                                            tag = "group_filter_${filter.name}"
+                                    val scopes = CourseStatusFilter.activeScopes + CourseStatusFilter.ARCHIVED
+                                    scopes.forEach { scope ->
+                                        val selected = statusFilter == scope
+                                        val label = if (scope == CourseStatusFilter.ARCHIVED) {
+                                            "${scope.titleFa} (${JalaliDate.toFaDigits(archivedCount)})"
+                                        } else scope.titleFa
+                                        FilterChip(
+                                            selected = selected,
+                                            onClick = { onEvent(CoursesEvent.SetStatusFilter(scope)) },
+                                            label = {
+                                                Text(
+                                                    text = label,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            },
+                                            shape = TermChinDesign.PillShape,
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                                            ),
+                                            modifier = Modifier.testTag("status_filter_${scope.name}")
                                         )
                                     }
                                 }
 
-                                FilterLabelRow(label = "جزوه و سرفصل")
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                // Collapsible advanced filters
+                                AnimatedVisibility(
+                                    visible = showAdvancedFilters,
+                                    enter = fadeIn(),
+                                    exit = fadeOut()
                                 ) {
-                                    CourseMaterialFilter.values().forEach { filter ->
-                                        SelectChip(
-                                            label = filter.titleFa,
-                                            selected = materialFilter == filter,
-                                            onClick = { onEvent(CoursesEvent.SetMaterialFilter(filter)) },
-                                            tag = "material_filter_${filter.name}"
-                                        )
+                                    AuroraCard(
+                                        shape = TermChinDesign.CardShape,
+                                        tone = AuroraTone.Glass,
+                                        contentPadding = PaddingValues(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 6.dp)
+                                            .testTag("course_advanced_filters")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "فیلترهای پیشرفته",
+                                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Text(
+                                                    text = "${JalaliDate.toFaDigits(filteredCourses.size)} نتیجه",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.testTag("filter_result_count")
+                                                )
+                                                if (activeFilterCount > 0 || searchQuery.isNotBlank()) {
+                                                    TextButton(
+                                                        onClick = { onEvent(CoursesEvent.ClearCourseFilters) },
+                                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                                    ) {
+                                                        Text("بازنشانی", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                                    }
+                                                }
+                                            }
+
+                                            FilterLabelRow(label = "وضعیت گروه")
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                CourseGroupFilter.values().forEach { filter ->
+                                                    SelectChip(
+                                                        label = filter.titleFa,
+                                                        selected = groupFilter == filter,
+                                                        onClick = { onEvent(CoursesEvent.SetGroupFilter(filter)) },
+                                                        tag = "group_filter_${filter.name}"
+                                                    )
+                                                }
+                                            }
+
+                                            FilterLabelRow(label = "جزوه و سرفصل")
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                CourseMaterialFilter.values().forEach { filter ->
+                                                    SelectChip(
+                                                        label = filter.titleFa,
+                                                        selected = materialFilter == filter,
+                                                        onClick = { onEvent(CoursesEvent.SetMaterialFilter(filter)) },
+                                                        tag = "material_filter_${filter.name}"
+                                                    )
+                                                }
+                                            }
+
+                                            if (departmentNames.isNotEmpty()) {
+                                                FilterLabelRow(label = "دانشکده")
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .horizontalScroll(rememberScrollState()),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    departmentNames.forEach { dept ->
+                                                        val isSelected = if (dept == "همه") selectedDept == null else selectedDept == dept
+                                                        SelectChip(
+                                                            label = dept,
+                                                            selected = isSelected,
+                                                            onClick = {
+                                                                onEvent(CoursesEvent.SelectDepartment(if (dept == "همه") null else dept))
+                                                            }
+                                                        )
+                                                    }
+                                                }
+                                            }
+
+                                            FilterLabelRow(label = "مقطع")
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                CourseDegreeFilter.values().forEach { filter ->
+                                                    SelectChip(
+                                                        label = filter.titleFa,
+                                                        selected = degreeFilter == filter,
+                                                        onClick = { onEvent(CoursesEvent.SetDegreeFilter(filter)) }
+                                                    )
+                                                }
+                                            }
+
+                                            FilterLabelRow(label = "واحد")
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                CourseUnitsFilter.values().forEach { filter ->
+                                                    SelectChip(
+                                                        label = filter.titleFa,
+                                                        selected = unitsFilter == filter,
+                                                        onClick = { onEvent(CoursesEvent.SetUnitsFilter(filter)) }
+                                                    )
+                                                }
+                                            }
+
+                                            FilterLabelRow(label = "روز کلاس")
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                SelectChip(
+                                                    label = "همه روزها",
+                                                    selected = dayFilter == null,
+                                                    onClick = { onEvent(CoursesEvent.SetDayFilter(null)) }
+                                                )
+                                                FILTERABLE_DAYS.forEach { day ->
+                                                    val isSelected = dayFilter == day
+                                                    SelectChip(
+                                                        label = ClassSession.getDayName(day),
+                                                        selected = isSelected,
+                                                        onClick = {
+                                                            onEvent(CoursesEvent.SetDayFilter(if (isSelected) null else day))
+                                                        }
+                                                    )
+                                                }
+                                            }
+
+                                            SelectChip(
+                                                label = "فقط دارای ساعت کلاسی",
+                                                selected = onlyWithSessions,
+                                                onClick = { onEvent(CoursesEvent.SetOnlyWithSessions(!onlyWithSessions)) }
+                                            )
+                                        }
                                     }
                                 }
 
-                                if (departmentNames.isNotEmpty()) {
-                                    FilterLabelRow(label = "دانشکده")
+                                if (activeFilterSummary.isNotEmpty()) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            .padding(top = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        departmentNames.forEach { dept ->
-                                            val isSelected = if (dept == "همه") selectedDept == null else selectedDept == dept
-                                            SelectChip(
-                                                label = dept,
-                                                selected = isSelected,
-                                                onClick = {
-                                                    onEvent(CoursesEvent.SelectDepartment(if (dept == "همه") null else dept))
-                                                }
-                                            )
+                                        Text(
+                                            text = activeFilterSummary,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        TextButton(
+                                            onClick = { onEvent(CoursesEvent.ClearCourseFilters) },
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                            modifier = Modifier.testTag("clear_filters_button")
+                                        ) {
+                                            Text("حذف فیلترها", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                         }
                                     }
                                 }
 
-                                FilterLabelRow(label = "مقطع")
+                                // Results row: matching count + sort control + passed-courses shortcut.
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        .padding(top = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    CourseDegreeFilter.values().forEach { filter ->
-                                        SelectChip(
-                                            label = filter.titleFa,
-                                            selected = degreeFilter == filter,
-                                            onClick = { onEvent(CoursesEvent.SetDegreeFilter(filter)) }
-                                        )
-                                    }
-                                }
-
-                                FilterLabelRow(label = "واحد")
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    CourseUnitsFilter.values().forEach { filter ->
-                                        SelectChip(
-                                            label = filter.titleFa,
-                                            selected = unitsFilter == filter,
-                                            onClick = { onEvent(CoursesEvent.SetUnitsFilter(filter)) }
-                                        )
-                                    }
-                                }
-
-                                FilterLabelRow(label = "روز کلاس")
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    SelectChip(
-                                        label = "همه روزها",
-                                        selected = dayFilter == null,
-                                        onClick = { onEvent(CoursesEvent.SetDayFilter(null)) }
+                                    Text(
+                                        text = "نمایش ${JalaliDate.toFaDigits(filteredCourses.size)} از ${JalaliDate.toFaDigits(sourceTotal)} درس",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("courses_result_count")
                                     )
-                                    FILTERABLE_DAYS.forEach { day ->
-                                        val isSelected = dayFilter == day
-                                        SelectChip(
-                                            label = ClassSession.getDayName(day),
-                                            selected = isSelected,
-                                            onClick = {
-                                                onEvent(CoursesEvent.SetDayFilter(if (isSelected) null else day))
+                                    SortChip(
+                                        sortOrder = sortOrder,
+                                        onClick = {
+                                            val next = when (sortOrder) {
+                                                CourseSortOrder.NAME -> CourseSortOrder.CREDITS_DESC
+                                                CourseSortOrder.CREDITS_DESC -> CourseSortOrder.CODE
+                                                CourseSortOrder.CODE -> CourseSortOrder.NAME
                                             }
+                                            onEvent(CoursesEvent.SetSortOrder(next))
+                                        }
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(6.dp))
+
+                                // Passed-courses academic-record shortcut (compact row).
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(TermChinDesign.RowShape)
+                                        .background(MaterialTheme.colorScheme.surface)
+                                        .border(
+                                            1.dp,
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                                            TermChinDesign.RowShape
+                                        )
+                                        .clickable { onEvent(CoursesEvent.OpenPassedCourses) }
+                                        .testTag("open_passed_courses")
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(TermChinDesign.ControlShape)
+                                            .background(MaterialTheme.colorScheme.primaryContainer),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Default.School,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
                                         )
                                     }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "دروس پاس‌شده",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = if (passedCourses.isEmpty()) {
+                                                "سابقهٔ دروس گذرانده‌شده را ثبت کنید"
+                                            } else {
+                                                "${JalaliDate.toFaDigits(passedCourses.size)} درس • ${JalaliDate.toFaDigits(passedCourses.sumOf { it.credits })} واحد"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Icon(
+                                        Icons.Default.ChevronLeft,
+                                        contentDescription = "باز کردن دروس پاس‌شده",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
 
-                                SelectChip(
-                                    label = "فقط دارای ساعت کلاسی",
-                                    selected = onlyWithSessions,
-                                    onClick = { onEvent(CoursesEvent.SetOnlyWithSessions(!onlyWithSessions)) }
-                                )
+                                Spacer(modifier = Modifier.height(8.dp))
                             }
                         }
-                    }
 
-                    if (activeFilterSummary.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = activeFilterSummary,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            TextButton(
-                                onClick = { onEvent(CoursesEvent.ClearCourseFilters) },
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                modifier = Modifier.testTag("clear_filters_button")
+                        if (!state.isLoading && catalogMatches.isNotEmpty()) {
+                            item(
+                                key = "catalog_quick_add",
+                                span = { GridItemSpan(maxLineSpan) }
                             ) {
-                                Text("حذف فیلترها", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-
-                    // Results row: matching count + sort control + passed-courses shortcut.
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "نمایش ${JalaliDate.toFaDigits(filteredCourses.size)} از ${JalaliDate.toFaDigits(sourceTotal)} درس",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("courses_result_count")
-                        )
-                        SortChip(
-                            sortOrder = sortOrder,
-                            onClick = {
-                                val next = when (sortOrder) {
-                                    CourseSortOrder.NAME -> CourseSortOrder.CREDITS_DESC
-                                    CourseSortOrder.CREDITS_DESC -> CourseSortOrder.CODE
-                                    CourseSortOrder.CODE -> CourseSortOrder.NAME
-                                }
-                                onEvent(CoursesEvent.SetSortOrder(next))
-                            }
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    // Passed-courses academic-record shortcut (compact row).
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(TermChinDesign.RowShape)
-                            .background(MaterialTheme.colorScheme.surface)
-                            .border(
-                                1.dp,
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
-                                TermChinDesign.RowShape
-                            )
-                            .clickable { onEvent(CoursesEvent.OpenPassedCourses) }
-                            .testTag("open_passed_courses")
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(TermChinDesign.ControlShape)
-                                .background(MaterialTheme.colorScheme.primaryContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                Icons.Default.School,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "دروس پاس‌شده",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = if (passedCourses.isEmpty()) {
-                                    "سابقهٔ دروس گذرانده‌شده را ثبت کنید"
-                                } else {
-                                    "${JalaliDate.toFaDigits(passedCourses.size)} درس • ${JalaliDate.toFaDigits(passedCourses.sumOf { it.credits })} واحد"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Icon(
-                            Icons.Default.ChevronLeft,
-                            contentDescription = "باز کردن دروس پاس‌شده",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    if (state.isLoading) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f)
-                                .testTag("courses_loading"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                CircularProgressIndicator()
-                                Spacer(modifier = Modifier.height(10.dp))
-                                Text(
-                                    text = "در حال بارگذاری دروس…",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    } else {
-                        BoxWithConstraints(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f)
-                        ) {
-                            val columns = when {
-                                maxWidth >= 1080.dp -> 3
-                                maxWidth >= 700.dp -> 2
-                                else -> 1
-                            }
-                            if (filteredCourses.isEmpty()) {
-                                CoursesEmptyContent(
-                                    state = state,
+                                CatalogQuickAddResults(
                                     catalogMatches = catalogMatches,
                                     sectionsByCourse = sectionsByCourse,
-                                    activeCourses = activeCourses,
-                                    archivedCourses = archivedCourses,
-                                    myActiveCourses = myActiveCourses,
-                                    activeFilterCount = activeFilterCount,
-                                    onEvent = onEvent,
-                                    onOpenManualAdd = {
-                                        onEvent(CoursesEvent.ClearCourseFormFeedback)
-                                        showAddCourseDialog = true
-                                    },
+                                    onAdd = { onEvent(CoursesEvent.AddCatalogCourse(it)) }
                                 )
-                            } else {
-                                val gridState = rememberLazyGridState()
-                                LaunchedEffect(
-                                    sortOrder, unitsFilter, degreeFilter, dayFilter,
-                                    onlyWithSessions, selectedDept, searchQuery,
-                                    statusFilter, groupFilter, materialFilter
-                                ) {
-                                    gridState.scrollToItem(0)
-                                }
-                                LazyVerticalGrid(
-                                    columns = GridCells.Fixed(columns),
-                                    state = gridState,
+                            }
+                        }
+
+                        if (state.isLoading) {
+                            item(
+                                key = "courses_loading",
+                                span = { GridItemSpan(maxLineSpan) }
+                            ) {
+                                Box(
                                     modifier = Modifier
-                                        .fillMaxSize()
-                                        .testTag("courses_grid"),
-                                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp)
+                                        .fillMaxWidth()
+                                        .padding(vertical = 36.dp)
+                                        .testTag("courses_loading"),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    if (catalogMatches.isNotEmpty()) {
-                                        item(
-                                            key = "catalog_quick_add",
-                                            span = { GridItemSpan(maxLineSpan) }
-                                        ) {
-                                            CatalogQuickAddResults(
-                                                catalogMatches = catalogMatches,
-                                                sectionsByCourse = sectionsByCourse,
-                                                onAdd = { onEvent(CoursesEvent.AddCatalogCourse(it)) }
-                                            )
-                                        }
-                                    }
-                                    items(filteredCourses, key = { it.course.id }) { cws ->
-                                        val course = cws.course
-                                        val courseSections = sectionsByCourse[course.id].orEmpty()
-                                        CourseCard(
-                                            courseWithSections = cws,
-                                            sections = courseSections,
-                                            enrolledKey = enrolledKey,
-                                            docCount = documentCountByCourse[course.id] ?: 0,
-                                            isPassed = passedCourseCodes.contains(normalizeCode(course.code)),
-                                            onOpenDocuments = {
-                                                onEvent(CoursesEvent.OpenCourseDocuments(course.id))
-                                            },
-                                            onToggleSelectedForGeneration = { isSelected ->
-                                                onEvent(
-                                                    CoursesEvent.ToggleCourseSelectedForGeneration(
-                                                        course.id,
-                                                        isSelected,
-                                                    )
-                                                )
-                                            },
-                                            onSelectSection = { sec, isEnrolled ->
-                                                onEvent(CoursesEvent.ToggleSectionEnrolled(sec, isEnrolled))
-                                            },
-                                            onAddSectionClick = {
-                                                onEvent(CoursesEvent.ClearCourseFormFeedback)
-                                                courseForAddSection = course
-                                            },
-                                            onEditCourseClick = {
-                                                onEvent(CoursesEvent.ClearCourseFormFeedback)
-                                                courseToEdit = course
-                                            },
-                                            onDeleteCourseClick = { courseToDelete = course },
-                                            onDeleteSectionClick = { sec -> sectionToDelete = sec },
-                                            onEditSectionClick = { sec ->
-                                                onEvent(CoursesEvent.ClearCourseFormFeedback)
-                                                sectionToEdit = sec
-                                            },
-                                            checkConflict = { sec ->
-                                                ScheduleEngine.findConflictWithCurrent(sec, enrolledSections)
-                                            },
-                                            onToggleTimetable = { inTimetable ->
-                                                onEvent(CoursesEvent.ToggleCourseTimetable(course.id, inTimetable))
-                                            },
-                                            onOpenDetails = {
-                                                onEvent(CoursesEvent.OpenCourseDetails(course.id))
-                                            },
-                                            onArchiveCourse = {
-                                                onEvent(CoursesEvent.ArchiveCourse(course.id, course.name))
-                                            },
-                                            onRestoreCourse = {
-                                                onEvent(CoursesEvent.RestoreCourse(course.id, course.name))
-                                            },
-                                            archivedTermLabel = state.lastArchivedTermByCourse[course.id],
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        CircularProgressIndicator()
+                                        Spacer(modifier = Modifier.height(10.dp))
+                                        Text(
+                                            text = "در حال بارگذاری دروس…",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
+                            }
+                        } else if (filteredCourses.isEmpty()) {
+                            if (catalogMatches.isEmpty()) {
+                                item(
+                                    key = "courses_empty_state",
+                                    span = { GridItemSpan(maxLineSpan) }
+                                ) {
+                                    CoursesEmptyContent(
+                                        state = state,
+                                        activeCourses = activeCourses,
+                                        archivedCourses = archivedCourses,
+                                        myActiveCourses = myActiveCourses,
+                                        activeFilterCount = activeFilterCount,
+                                        onEvent = onEvent,
+                                        onOpenManualAdd = {
+                                            onEvent(CoursesEvent.ClearCourseFormFeedback)
+                                            showAddCourseDialog = true
+                                        },
+                                    )
+                                }
+                            } else {
+                                item(
+                                    key = "catalog_empty_note",
+                                    span = { GridItemSpan(maxLineSpan) }
+                                ) {
+                                    Text(
+                                        text = "در «دروس من» چیزی با این مشخصات یافت نشد.",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            items(filteredCourses, key = { it.course.id }) { cws ->
+                                val course = cws.course
+                                val courseSections = sectionsByCourse[course.id].orEmpty()
+                                CourseCard(
+                                    courseWithSections = cws,
+                                    sections = courseSections,
+                                    enrolledKey = enrolledKey,
+                                    docCount = documentCountByCourse[course.id] ?: 0,
+                                    isPassed = passedCourseCodes.contains(normalizeCode(course.code)),
+                                    onOpenDocuments = {
+                                        onEvent(CoursesEvent.OpenCourseDocuments(course.id))
+                                    },
+                                    onToggleSelectedForGeneration = { isSelected ->
+                                        onEvent(
+                                            CoursesEvent.ToggleCourseSelectedForGeneration(
+                                                course.id,
+                                                isSelected,
+                                            )
+                                        )
+                                    },
+                                    onSelectSection = { sec, isEnrolled ->
+                                        onEvent(CoursesEvent.ToggleSectionEnrolled(sec, isEnrolled))
+                                    },
+                                    onAddSectionClick = {
+                                        onEvent(CoursesEvent.ClearCourseFormFeedback)
+                                        courseForAddSection = course
+                                    },
+                                    onEditCourseClick = {
+                                        onEvent(CoursesEvent.ClearCourseFormFeedback)
+                                        courseToEdit = course
+                                    },
+                                    onDeleteCourseClick = { courseToDelete = course },
+                                    onDeleteSectionClick = { sec -> sectionToDelete = sec },
+                                    onEditSectionClick = { sec ->
+                                        onEvent(CoursesEvent.ClearCourseFormFeedback)
+                                        sectionToEdit = sec
+                                    },
+                                    checkConflict = { sec ->
+                                        ScheduleEngine.findConflictWithCurrent(sec, enrolledSections)
+                                    },
+                                    onToggleTimetable = { inTimetable ->
+                                        onEvent(CoursesEvent.ToggleCourseTimetable(course.id, inTimetable))
+                                    },
+                                    onOpenDetails = {
+                                        onEvent(CoursesEvent.OpenCourseDetails(course.id))
+                                    },
+                                    onArchiveCourse = {
+                                        onEvent(CoursesEvent.ArchiveCourse(course.id, course.name))
+                                    },
+                                    onRestoreCourse = {
+                                        onEvent(CoursesEvent.RestoreCourse(course.id, course.name))
+                                    },
+                                    archivedTermLabel = state.lastArchivedTermByCourse[course.id],
+                                )
                             }
                         }
                     }
@@ -1245,8 +1256,6 @@ private fun SelectChip(
 @Composable
 private fun CoursesEmptyContent(
     state: CoursesUiState,
-    catalogMatches: List<ir.courseplanner.app.data.model.CourseWithSections>,
-    sectionsByCourse: Map<Long, List<SectionWithDetails>>,
     activeCourses: List<ir.courseplanner.app.data.model.CourseWithSections>,
     archivedCourses: List<ir.courseplanner.app.data.model.CourseWithSections>,
     myActiveCourses: List<ir.courseplanner.app.data.model.CourseWithSections>,
@@ -1258,33 +1267,9 @@ private fun CoursesEmptyContent(
     val statusFilter = state.statusFilter
     val catalogOnlyCourseCount = state.catalogOnlyCourseCount
 
-    if (catalogMatches.isNotEmpty()) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            CatalogQuickAddResults(
-                catalogMatches = catalogMatches,
-                sectionsByCourse = sectionsByCourse,
-                onAdd = { onEvent(CoursesEvent.AddCatalogCourse(it)) }
-            )
-            Text(
-                text = "در «دروس من» چیزی با این مشخصات یافت نشد.",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(vertical = 4.dp)
-            )
-        }
-        return
-    }
-
     Box(
         modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .fillMaxWidth()
             .testTag("courses_empty_state"),
         contentAlignment = Alignment.TopCenter
     ) {

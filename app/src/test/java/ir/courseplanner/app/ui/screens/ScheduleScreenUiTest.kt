@@ -12,6 +12,8 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -22,7 +24,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import ir.courseplanner.app.R
@@ -36,6 +40,7 @@ import ir.courseplanner.app.engine.OptimizationPreference
 import ir.courseplanner.app.engine.ScheduleEngine
 import ir.courseplanner.app.ui.AppDestination
 import ir.courseplanner.app.ui.CoursePlannerViewModel
+import ir.courseplanner.app.ui.presentation.courses.CoursesEvent
 import ir.courseplanner.app.ui.cancelForTest
 import ir.courseplanner.app.ui.theme.MyApplicationTheme
 import kotlinx.coroutines.CoroutineScope
@@ -245,17 +250,33 @@ class ScheduleScreenUiTest {
         awaitWarm(4)
         setContent()
 
+        // Default state is a compact collapsed picker: no course rows are
+        // rendered until the user opens it.
+        assertTrue(
+            composeTestRule.onAllNodesWithTag("schedule_target_row_$mathId")
+                .fetchSemanticsNodes().isEmpty()
+        )
+        composeTestRule.onNodeWithTag("schedule_targets_open_button").assertExists()
+
         // Every primary setup control stays within the 320dp RTL viewport.
         assertInsideHost("schedule_summary_config")
         assertInsideHost("schedule_targets_summary")
         assertInsideHost("schedule_targets_missing_notice")
-        assertInsideHost("schedule_target_row_$mathId")
+        assertInsideHost("schedule_targets_open_button")
         assertInsideHost("strategy_BALANCED")
         assertInsideHost("strategy_MIN_GAPS")
         assertInsideHost("planner_constraints_button")
         assertInsideHost("generate_schedules_button")
 
+        // Opening the picker reveals compact rows inside the bounded panel.
+        clickTag("schedule_targets_open_button")
+        composeTestRule.waitForIdle()
+        assertInsideHost("schedule_target_row_$mathId")
+        composeTestRule.onNodeWithTag("schedule_targets_search_input").assertExists()
+
         // Courses without groups are clearly flagged and explained.
+        composeTestRule.onNodeWithTag("schedule_targets_list")
+            .performScrollToNode(hasTestTag("schedule_target_no_groups_$missingId"))
         composeTestRule.onNodeWithTag("schedule_target_no_groups_$missingId", useUnmergedTree = true)
             .assertExists()
         assertTrue(
@@ -264,8 +285,9 @@ class ScheduleScreenUiTest {
         )
 
         // Available groups toggle reveals the real groups for a course.
+        composeTestRule.onNodeWithTag("schedule_targets_list")
+            .performScrollToNode(hasTestTag("schedule_targets_groups_toggle_$mathId"))
         composeTestRule.onNodeWithTag("schedule_targets_groups_toggle_$mathId")
-            .performScrollTo()
             .performSemanticsAction(SemanticsActions.OnClick)
         composeTestRule.waitForIdle()
         assertTrue(
@@ -273,14 +295,26 @@ class ScheduleScreenUiTest {
                 .fetchSemanticsNodes().isNotEmpty()
         )
 
-        // Exclude the unschedulable course before generating; the toggle is
-        // real and removing it from the target set makes the plan complete.
-        clickTag("schedule_target_toggle_$missingId")
+        // Exclude the unschedulable course in the picker before generating;
+        // this only changes the runtime selection, never the persisted
+        // «در برنامه‌ساز» eligibility flag.
+        composeTestRule.onNodeWithTag("schedule_targets_list")
+            .performScrollToNode(hasTestTag("schedule_target_toggle_$missingId"))
+        composeTestRule.onNodeWithTag("schedule_target_toggle_$missingId")
+            .performSemanticsAction(SemanticsActions.OnClick)
         composeTestRule.waitUntil(5_000) {
-            viewModel.coursesWithSections.value
-                .firstOrNull { it.course.id == missingId }
-                ?.course?.isSelectedForGeneration == false
+            missingId !in viewModel.scheduleUiState.value.selectedCourseIds
         }
+        assertTrue(
+            viewModel.coursesWithSections.value
+                .first { it.course.id == missingId }.course.isSelectedForGeneration
+        )
+        clickTag("schedule_targets_close_button")
+        composeTestRule.waitForIdle()
+        assertTrue(
+            composeTestRule.onAllNodesWithTag("schedule_target_row_$mathId")
+                .fetchSemanticsNodes().isEmpty()
+        )
 
         // Select a strategy; the selection is persisted in state.
         clickTag("strategy_MIN_GAPS")
@@ -551,7 +585,10 @@ class ScheduleScreenUiTest {
             viewModel.generationState.value.combinations.first().schedule.map { it.course.id }.toSet()
         )
 
-        // Excluding one course updates selection and re-runs the generator.
+        // Open the picker; excluding one course updates runtime selection and
+        // re-runs the generator while persisted eligibility stays intact.
+        clickTag("schedule_targets_open_button")
+        composeTestRule.waitForIdle()
         clickTag("schedule_target_toggle_$mathId")
         composeTestRule.waitUntil(10_000) {
             val state = viewModel.generationState.value
@@ -561,15 +598,16 @@ class ScheduleScreenUiTest {
                     scored.schedule.none { it.course.id == mathId }
                 }
         }
+        assertEquals(setOf(physicsId), viewModel.scheduleUiState.value.selectedCourseIds)
         assertTrue(
             viewModel.coursesWithSections.value.first { it.course.id == mathId }
-                .course.isSelectedForGeneration.not()
+                .course.isSelectedForGeneration
         )
 
         // Deselect all disables generation and explains why.
         clickTag("schedule_deselect_all")
         composeTestRule.waitUntil(10_000) {
-            viewModel.coursesWithSections.value.all { !it.course.isSelectedForGeneration }
+            viewModel.scheduleUiState.value.selectedCourseIds.isEmpty()
         }
         composeTestRule.waitUntil(10_000) {
             val state = viewModel.generationState.value
@@ -578,11 +616,12 @@ class ScheduleScreenUiTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("schedule_generate_needs_course").performScrollTo()
             .assertExists()
+        assertTrue(viewModel.coursesWithSections.value.all { it.course.isSelectedForGeneration })
 
         // Select all restores both and regenerates when a result was showing.
         clickTag("schedule_select_all")
         composeTestRule.waitUntil(10_000) {
-            viewModel.coursesWithSections.value.all { it.course.isSelectedForGeneration }
+            viewModel.scheduleUiState.value.selectedCourseIds == setOf(mathId, physicsId)
         }
         composeTestRule.waitUntil(10_000) {
             val state = viewModel.generationState.value
@@ -633,5 +672,229 @@ class ScheduleScreenUiTest {
         composeTestRule.onNodeWithTag("schedule_option_soft_violations").performScrollTo()
             .assertExists()
         assertInsideHost("schedule_option_soft_violations")
+    }
+
+    // ---------------------------------------------------------------- Picker A–F
+
+    @Test
+    fun `picker collapsed by default searches name code instructor and preserves selection across close reopen`() {
+        val mathId = seedCourse(
+            "MATH101", "ریاضی ۱",
+            sections = listOf("01" to listOf(0 to ("08:00" to "10:00"))),
+            instructor = "دکتر مریم احمدی"
+        )
+        val physicsId = seedCourse(
+            "PHYS101", "فیزیک ۱",
+            sections = listOf("01" to listOf(1 to ("10:00" to "12:00"))),
+            instructor = "استاد علی رضایی"
+        )
+        val artId = seedCourse(
+            "ART101", "هنر", credits = 2, selected = false,
+            sections = listOf("01" to listOf(2 to ("08:00" to "10:00"))),
+            instructor = "استاد هنر"
+        )
+        awaitWarm(3)
+        withTimeoutSync { viewModel.scheduleUiState.value.selectedCourseIds == setOf(mathId, physicsId) }
+        setContent()
+
+        // A: collapsed by default — no list, no search field, compact summary.
+        composeTestRule.onNodeWithTag("schedule_targets_open_button").assertExists()
+        composeTestRule.onNodeWithTag("schedule_targets_summary")
+            .assertTextContains("۲ درس انتخاب‌شده · ۶ واحد", substring = true)
+        assertTrue(
+            composeTestRule.onAllNodesWithTag("schedule_targets_search_input")
+                .fetchSemanticsNodes().isEmpty()
+        )
+        assertTrue(
+            composeTestRule.onAllNodesWithTag("schedule_target_row_$mathId")
+                .fetchSemanticsNodes().isEmpty()
+        )
+
+        // B: open picker and search by course name, code and instructor.
+        clickTag("schedule_targets_open_button")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("schedule_targets_search_input").assertExists()
+        composeTestRule.onNodeWithTag("schedule_targets_list").assertExists()
+
+        composeTestRule.onNodeWithTag("schedule_targets_search_input").performTextReplacement("ریاضی")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("schedule_target_row_$mathId").assertExists()
+        assertTrue(
+            composeTestRule.onAllNodesWithTag("schedule_target_row_$physicsId")
+                .fetchSemanticsNodes().isEmpty()
+        )
+
+        composeTestRule.onNodeWithTag("schedule_targets_search_input").performTextReplacement("PHYS101")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("schedule_target_row_$physicsId").assertExists()
+        assertTrue(
+            composeTestRule.onAllNodesWithTag("schedule_target_row_$mathId")
+                .fetchSemanticsNodes().isEmpty()
+        )
+
+        composeTestRule.onNodeWithTag("schedule_targets_search_input").performTextReplacement("رضایی")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("schedule_target_row_$physicsId").assertExists()
+
+        composeTestRule.onNodeWithTag("schedule_targets_search_input").performTextReplacement("ناموجود")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("schedule_targets_empty_search").assertExists()
+
+        clickTag("schedule_targets_search_clear")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("schedule_target_row_$mathId").assertExists()
+
+        // Ineligible courses stay visible but disabled/unavailable to the picker.
+        composeTestRule.onNodeWithTag("schedule_targets_list")
+            .performScrollToNode(hasTestTag("schedule_target_toggle_$artId"))
+        composeTestRule.onNodeWithTag("schedule_target_toggle_$artId").assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("schedule_target_unavailable_$artId", useUnmergedTree = true)
+            .assertExists()
+
+        // C/D: selecting/unselecting updates selection and totals immediately.
+        composeTestRule.onNodeWithTag("schedule_targets_list")
+            .performScrollToNode(hasTestTag("schedule_target_toggle_$physicsId"))
+        clickTag("schedule_target_toggle_$physicsId")
+        composeTestRule.waitUntil(5_000) {
+            viewModel.scheduleUiState.value.selectedCourseIds == setOf(mathId)
+        }
+        composeTestRule.onNodeWithTag("schedule_targets_summary")
+            .assertTextContains("۱ درس انتخاب‌شده · ۳ واحد", substring = true)
+
+        // Selection survives closing and reopening the picker and search changes.
+        clickTag("schedule_targets_close_button")
+        composeTestRule.waitForIdle()
+        assertTrue(
+            composeTestRule.onAllNodesWithTag("schedule_target_row_$mathId")
+                .fetchSemanticsNodes().isEmpty()
+        )
+        composeTestRule.onNodeWithTag("schedule_targets_summary")
+            .assertTextContains("۱ درس انتخاب‌شده · ۳ واحد", substring = true)
+        composeTestRule.onNodeWithTag("schedule_selected_chip_$mathId", useUnmergedTree = true)
+            .assertExists()
+        assertTrue(
+            composeTestRule.onAllNodesWithTag("schedule_selected_chip_$physicsId", useUnmergedTree = true)
+                .fetchSemanticsNodes().isEmpty()
+        )
+
+        clickTag("schedule_targets_open_button")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("schedule_targets_search_input").performTextReplacement("فیزیک")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("schedule_target_row_$physicsId").assertExists()
+        assertEquals(setOf(mathId), viewModel.scheduleUiState.value.selectedCourseIds)
+
+        // Re-selecting physics, closing, and removing its chip updates counts.
+        clickTag("schedule_target_toggle_$physicsId")
+        composeTestRule.waitUntil(5_000) {
+            viewModel.scheduleUiState.value.selectedCourseIds == setOf(mathId, physicsId)
+        }
+        clickTag("schedule_targets_close_button")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("schedule_selected_chip_remove_$physicsId", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeTestRule.waitUntil(5_000) {
+            viewModel.scheduleUiState.value.selectedCourseIds == setOf(mathId)
+        }
+        composeTestRule.onNodeWithTag("schedule_targets_summary")
+            .assertTextContains("۱ درس انتخاب‌شده · ۳ واحد", substring = true)
+        // Picker selection never enrolls anything into the weekly timetable.
+        assertTrue(runBlocking { db.sectionDao().getEnrolledSectionsOnce() }.isEmpty())
+    }
+
+    @Test
+    fun `eligibility toggle on courses drops the builder selection with a visible notice`() {
+        val mathId = seedCourse(
+            "MATH101", "ریاضی ۱",
+            sections = listOf("01" to listOf(0 to ("08:00" to "10:00")))
+        )
+        val physicsId = seedCourse(
+            "PHYS101", "فیزیک ۱",
+            sections = listOf("01" to listOf(1 to ("10:00" to "12:00")))
+        )
+        awaitWarm(2)
+        withTimeoutSync { viewModel.scheduleUiState.value.selectedCourseIds == setOf(mathId, physicsId) }
+        setContent()
+
+        clickTag("schedule_targets_open_button")
+        composeTestRule.waitForIdle()
+        viewModel.onCoursesEvent(CoursesEvent.ToggleCourseSelectedForGeneration(mathId, false))
+        composeTestRule.waitUntil(10_000) {
+            val state = viewModel.scheduleUiState.value
+            state.selectedCourseIds == setOf(physicsId) &&
+                state.unavailableSelectionNames.any { it.contains("ریاضی ۱") }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("schedule_selection_unavailable_notice", useUnmergedTree = true)
+            .assertExists()
+        assertTrue(
+            composeTestRule.onAllNodesWithText("ریاضی ۱", substring = true)
+                .fetchSemanticsNodes().isNotEmpty()
+        )
+        composeTestRule.onNodeWithTag("schedule_targets_list")
+            .performScrollToNode(hasTestTag("schedule_target_toggle_$mathId"))
+        composeTestRule.onNodeWithTag("schedule_target_toggle_$mathId").assertIsNotEnabled()
+
+        clickTag("schedule_selection_notice_dismiss")
+        composeTestRule.waitUntil(5_000) {
+            viewModel.scheduleUiState.value.unavailableSelectionNames.isEmpty()
+        }
+        composeTestRule.waitForIdle()
+        assertTrue(
+            composeTestRule.onAllNodesWithTag("schedule_selection_unavailable_notice", useUnmergedTree = true)
+                .fetchSemanticsNodes().isEmpty()
+        )
+    }
+
+    @Test
+    fun `picker bounds long course lists and virtualizes rows with working search`() {
+        val seeded = (0 until 40).map { index ->
+            val code = "C%03d".format(index)
+            code to seedCourse(
+                code, "درس شماره $index",
+                sections = listOf("01" to listOf(index % 5 to ("08:00" to "10:00")))
+            )
+        }
+        val firstId = seeded.first().second
+        val lastId = seeded.last().second
+        awaitWarm(40)
+        withTimeoutSync { viewModel.scheduleUiState.value.selectedCourseIds.size == 40 }
+        setContent()
+
+        clickTag("schedule_targets_open_button")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("schedule_target_row_$firstId").assertExists()
+        assertTrue(
+            "far off-screen rows must not be composed eagerly",
+            composeTestRule.onAllNodesWithTag("schedule_target_row_$lastId")
+                .fetchSemanticsNodes().isEmpty()
+        )
+        val listBounds = composeTestRule.onNodeWithTag("schedule_targets_list")
+            .fetchSemanticsNode().boundsInRoot
+        val maxListHeight = with(composeTestRule.density) { 340.dp.toPx() }
+        assertTrue(
+            "picker list must stay bounded (was ${listBounds.height}px)",
+            listBounds.height <= maxListHeight + 1f
+        )
+
+        composeTestRule.onNodeWithTag("schedule_targets_list")
+            .performScrollToNode(hasTestTag("schedule_target_row_$lastId"))
+        composeTestRule.onNodeWithTag("schedule_target_row_$lastId").assertExists()
+
+        composeTestRule.onNodeWithTag("schedule_targets_search_input").performTextReplacement("C039")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("schedule_target_row_$lastId").assertExists()
+        assertTrue(
+            composeTestRule.onAllNodesWithTag("schedule_target_row_$firstId")
+                .fetchSemanticsNodes().isEmpty()
+        )
+    }
+
+    private fun withTimeoutSync(condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 10_000
+        while (!condition() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(20)
+        }
+        assertTrue("condition not met before timeout", condition())
     }
 }

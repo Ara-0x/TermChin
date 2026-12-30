@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -23,6 +24,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.LayoutDirection
@@ -834,5 +836,197 @@ class CoursesScreenTest {
         composeTestRule.onNodeWithTag("course_filter_button").performSemanticsAction(SemanticsActions.OnClick)
         composeTestRule.onNodeWithTag("course_advanced_filters").assertExists()
         assertInside("course_advanced_filters")
+    }
+
+    // ---------------------------------------------------------------- single-flow scrolling G–K
+
+    private fun longActiveList(count: Int = 6): List<CourseWithSections> =
+        (1..count).map { i ->
+            cws(
+                id = i.toLong(),
+                code = if (i == 1) "CE205" else "C$i",
+                name = if (i == 1) "ساختمان داده" else "درس شماره $i",
+                credits = 3
+            )
+        }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w411dp-h640dp-mdpi")
+    fun `whole courses page scrolls as one flow with header moving and last card clear of bottom overlay`() {
+        val active = longActiveList(8)
+        setState(buildState(active = active, filtered = active))
+
+        // Header is at the top before scrolling; far cards are not composed yet.
+        val headerBefore = composeTestRule.onNodeWithTag("summary_courses")
+            .fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            composeTestRule.onAllNodesWithTag("course_card_C8").fetchSemanticsNodes().isEmpty()
+        )
+
+        // Scroll the single grid container all the way to the last card.
+        composeTestRule.onNodeWithTag("courses_grid")
+            .performScrollToNode(hasTestTag("course_card_C8"))
+        composeTestRule.waitForIdle()
+
+        val lastCard = composeTestRule.onNodeWithTag("course_card_C8")
+            .fetchSemanticsNode().boundsInRoot
+        val grid = composeTestRule.onNodeWithTag("courses_grid").fetchSemanticsNode().boundsInRoot
+        val host = composeTestRule.onNodeWithTag("course_card_C8").fetchSemanticsNode().boundsInRoot
+        assertTrue("last card must be within the viewport", lastCard.height > 0f && lastCard.width > 0f)
+        assertTrue(
+            "last card overflows viewport horizontally",
+            lastCard.left >= grid.left - 1f && lastCard.right <= grid.right + 1f
+        )
+
+        // Header scrolled away with the cards (disposed or moved above the viewport).
+        val headerNodes = composeTestRule.onAllNodesWithTag("summary_courses").fetchSemanticsNodes()
+        if (headerNodes.isNotEmpty()) {
+            assertTrue(
+                "header stayed fixed while cards scrolled",
+                headerNodes.first().boundsInRoot.top < headerBefore.top - 200f
+            )
+        }
+
+        // Bottom content padding clears the FAB and bottom navigation overlay.
+        val bottomClearance = with(composeTestRule.density) { 80.dp.toPx() }
+        assertTrue(
+            "last card is too close to the bottom edge (${grid.bottom - lastCard.bottom}px)",
+            grid.bottom - lastCard.bottom >= bottomClearance
+        )
+        val fab = composeTestRule.onNodeWithTag("fab_add_course").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "floating action button overlaps the last card",
+            lastCard.bottom <= fab.top + 1f
+        )
+        // Reaching the end leaves the last card fully visible and not clipped.
+        composeTestRule.onNodeWithTag("course_card_C8").assertIsDisplayed()
+        assertTrue(host.left >= grid.left - 1f)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w411dp-h1400dp-mdpi")
+    fun `expanded group sections grow naturally inside the page and scrolling continues to later cards`() {
+        val active = longActiveList(5)
+        setState(buildState(active = active, filtered = active))
+
+        val firstId = active.first().sections.single().section.id
+        composeTestRule.onNodeWithTag("section_item_$firstId").assertDoesNotExist()
+        val cardBefore = composeTestRule.onNodeWithTag("course_card_CE205")
+            .fetchSemanticsNode().boundsInRoot
+        val nextBefore = composeTestRule.onNodeWithTag("course_card_C2")
+            .fetchSemanticsNode().boundsInRoot
+
+        composeTestRule.onNodeWithTag("course_sections_toggle_CE205")
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeTestRule.waitForIdle()
+        composeTestRule.mainClock.advanceTimeBy(500)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("section_item_$firstId").assertExists()
+        composeTestRule.onNodeWithText("گروه ۰۱").assertExists()
+        val cardAfter = composeTestRule.onNodeWithTag("course_card_CE205")
+            .fetchSemanticsNode().boundsInRoot
+        val nextAfter = composeTestRule.onNodeWithTag("course_card_C2")
+            .fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "expanded group did not grow the card naturally inside the flow " +
+                "(before=${cardBefore.height}, after=${cardAfter.height})",
+            cardAfter.height > cardBefore.height + 20f
+        )
+        assertTrue(
+            "cards below did not reflow naturally after expansion " +
+                "(before=${nextBefore.top}, after=${nextAfter.top})",
+            nextAfter.top > nextBefore.top + 20f
+        )
+
+        // Expand another card, then keep scrolling the same page to the last card.
+        composeTestRule.onNodeWithTag("courses_grid")
+            .performScrollToNode(hasTestTag("course_card_C3"))
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("course_sections_toggle_C3")
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeTestRule.waitForIdle()
+        composeTestRule.mainClock.advanceTimeBy(500)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("section_item_${active[2].sections.single().section.id}")
+            .assertExists()
+
+        composeTestRule.onNodeWithTag("courses_grid")
+            .performScrollToNode(hasTestTag("course_card_C5"))
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("course_card_C5").assertIsDisplayed()
+        val grid = composeTestRule.onNodeWithTag("courses_grid").fetchSemanticsNode().boundsInRoot
+        val last = composeTestRule.onNodeWithTag("course_card_C5").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "later card overflowed after expansion",
+            last.left >= grid.left - 1f && last.right <= grid.right + 1f
+        )
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w411dp-h640dp-mdpi")
+    fun `advanced filters expand in the main flow without nested vertical scroll or height cap`() {
+        val active = longActiveList(6)
+        setState(
+            buildState(
+                active = active,
+                filtered = active,
+                selectedDept = "مهندسی کامپیوتر",
+            )
+        )
+
+        composeTestRule.onNodeWithTag("course_filter_button")
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeTestRule.waitForIdle()
+        val filters = composeTestRule.onNodeWithTag("course_advanced_filters")
+            .fetchSemanticsNode().boundsInRoot
+        val uncappedMin = with(composeTestRule.density) { 320.dp.toPx() }
+        assertTrue(
+            "advanced filters still look height-capped (${filters.height}px)",
+            filters.height > uncappedMin
+        )
+
+        // The filter panel and the course cards scroll together in the same container.
+        val grid = composeTestRule.onNodeWithTag("courses_grid").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "filter panel overflows horizontally",
+            filters.left >= grid.left - 1f && filters.right <= grid.right + 1f
+        )
+        composeTestRule.onNodeWithTag("courses_grid")
+            .performScrollToNode(hasTestTag("course_card_C6"))
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("course_card_C6").assertIsDisplayed()
+
+        // Scrolling back up still reaches the filter controls in the same flow.
+        composeTestRule.onNodeWithTag("courses_grid")
+            .performScrollToNode(hasTestTag("course_advanced_filters"))
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("group_filter_WITH_GROUPS").assertExists()
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w360dp-h640dp-mdpi")
+    fun `mobile search field stays usable and updates query without horizontal overflow`() {
+        val active = longActiveList(5)
+        val events = mutableListOf<CoursesEvent>()
+        setState(buildState(active = active, filtered = active), events)
+
+        val field = composeTestRule.onNodeWithTag("course_search_input")
+        field.assertIsDisplayed()
+        val widthPx = with(composeTestRule.density) { 360.dp.toPx() }
+        val before = field.fetchSemanticsNode().boundsInRoot
+        field.performClick()
+        field.performTextReplacement("ساختمان")
+        composeTestRule.waitForIdle()
+        assertTrue(
+            events.any { it is CoursesEvent.SearchQueryChange && it.query == "ساختمان" }
+        )
+        val after = field.fetchSemanticsNode().boundsInRoot
+        assertTrue("search field overflows left", after.left >= -1f)
+        assertTrue("search field overflows right", after.right <= widthPx + 1f)
+        assertTrue("search field shifted unexpectedly", kotlin.math.abs(after.top - before.top) < 4f)
+
+        // Filter toggles and results remain reachable after typing.
+        composeTestRule.onNodeWithTag("course_filter_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("courses_result_count").assertExists()
     }
 }

@@ -27,6 +27,8 @@ data class ScheduleApplyPreview(
     val replacesExisting: Boolean,
     val existingCourseNames: List<String>,
     val newCourseNames: List<String>,
+    /** Courses selected in the builder when this option was generated. */
+    val requiredCourseIds: Set<Long> = emptySet(),
 )
 
 /** Immutable snapshot for the schedule builder and its constraints sheet. */
@@ -40,6 +42,17 @@ data class ScheduleUiState(
     val optimizationPreference: OptimizationPreference = OptimizationPreference.BALANCED,
     val plannerConstraints: PlannerConstraints = PlannerConstraints(),
     val coursesWithSections: List<CourseWithSections> = emptyList(),
+    /**
+     * Runtime builder selection: active, eligible courses currently picked for
+     * planning. Kept separate from the persisted «در برنامه‌ساز» eligibility
+     * flag and from weekly-timetable enrollment.
+     */
+    val selectedCourseIds: Set<Long> = emptySet(),
+    /**
+     * Names of previously selected courses that became unavailable (disabled,
+     * archived or deleted) and were safely removed from the selection.
+     */
+    val unavailableSelectionNames: List<String> = emptyList(),
     /** Sections currently enrolled in the active weekly timetable. */
     val enrolledSections: List<SectionWithDetails> = emptyList(),
     val preferences: UserPreferences = UserPreferences(),
@@ -65,11 +78,17 @@ sealed interface ScheduleEvent : UiEvent {
     data object ConfirmApplyGeneratedSchedule : ScheduleEvent
     data object DismissApplyPreview : ScheduleEvent
 
-    data class SetCourseSelectedForGeneration(
+    /**
+     * Picker selection inside the builder. This never flips the persisted
+     * «در برنامه‌ساز» eligibility flag and never enrolls a group in the weekly
+     * timetable.
+     */
+    data class SetPlannerCourseSelected(
         val courseId: Long,
         val isSelected: Boolean,
     ) : ScheduleEvent
-    data class SetAllCoursesSelectedForGeneration(val isSelected: Boolean) : ScheduleEvent
+    data class SetAllPlannerCoursesSelected(val isSelected: Boolean) : ScheduleEvent
+    data object DismissPlannerSelectionNotice : ScheduleEvent
     data class AdjustCurrentGroup(val courseId: Long, val sectionId: Long) : ScheduleEvent
 
     data class AddBlockedSlot(

@@ -18,6 +18,7 @@ import ir.courseplanner.app.engine.PlannerConstraintType
 import ir.courseplanner.app.engine.PlannerConstraints
 import ir.courseplanner.app.engine.ScheduleEngine
 import ir.courseplanner.app.engine.SoftPreferenceKind
+import ir.courseplanner.app.ui.presentation.courses.CoursesEvent
 import ir.courseplanner.app.ui.presentation.schedule.ScheduleEvent
 import ir.courseplanner.app.ui.presentation.schedule.ScheduleUiState
 import kotlinx.coroutines.CoroutineScope
@@ -479,7 +480,7 @@ class ScheduleBuilderViewModelTest {
                 "02" to listOf(1 to ("08:00" to "10:00"))
             )
         )
-        seedCourse(
+        val physicsId = seedCourse(
             "PHYS101", "فیزیک ۱",
             sections = listOf("01" to listOf(2 to ("10:00" to "12:00")))
         )
@@ -577,9 +578,10 @@ class ScheduleBuilderViewModelTest {
         withTimeout(10_000) { viewModel.plannerConstraints.first { it.isEmpty } }
         withTimeout(10_000) { repository.plannerConstraints.first { it.isEmpty } }
 
-        // Course selection: excluding a course re-runs and removes it from results;
+        // Builder picker selection: excluding a course re-runs and removes it from
+        // results without flipping the persisted «در برنامه‌ساز» eligibility flag;
         // deselect-all yields a clean empty state, select-all restores both.
-        viewModel.onScheduleEvent(ScheduleEvent.SetCourseSelectedForGeneration(mathId, false))
+        viewModel.onScheduleEvent(ScheduleEvent.SetPlannerCourseSelected(mathId, false))
         val withoutMath = awaitGeneration { state ->
             state.isGenerated &&
                 state.combinations.isNotEmpty() &&
@@ -588,21 +590,177 @@ class ScheduleBuilderViewModelTest {
                 }
         }
         assertTrue(withoutMath.combinations.isNotEmpty())
+        assertTrue(
+            "picker deselection must not change the persisted eligibility control",
+            viewModel.coursesWithSections.value.first { it.course.id == mathId }
+                .course.isSelectedForGeneration
+        )
+        withTimeout(10_000) {
+            viewModel.scheduleUiState.first { it.selectedCourseIds == setOf(physicsId) }
+        }
 
-        viewModel.onScheduleEvent(ScheduleEvent.SetAllCoursesSelectedForGeneration(false))
+        viewModel.onScheduleEvent(ScheduleEvent.SetAllPlannerCoursesSelected(false))
         val none = awaitGeneration { state ->
             state.isGenerated && state.combinations.isEmpty()
         }
         assertTrue(none.message.orEmpty().contains("هیچ درسی"))
         withTimeout(10_000) {
-            viewModel.coursesWithSections.first { list -> list.none { it.course.isSelectedForGeneration } }
+            viewModel.scheduleUiState.first { it.selectedCourseIds.isEmpty() }
         }
+        assertTrue(
+            "deselect-all only changes the runtime picker selection",
+            viewModel.coursesWithSections.value.all { it.course.isSelectedForGeneration }
+        )
+        assertTrue(db.sectionDao().getEnrolledSectionsOnce().isEmpty())
 
-        viewModel.onScheduleEvent(ScheduleEvent.SetAllCoursesSelectedForGeneration(true))
+        viewModel.onScheduleEvent(ScheduleEvent.SetAllPlannerCoursesSelected(true))
         val restored = awaitGeneration { state ->
             state.isGenerated && state.combinations.isNotEmpty()
         }
         assertTrue(restored.combinations.any { scored -> scored.schedule.any { it.course.id == mathId } })
+        withTimeout(10_000) {
+            viewModel.scheduleUiState.first { it.selectedCourseIds == setOf(mathId, physicsId) }
+        }
+        Unit
+    }
+
+    @Test
+    fun `eligibility changes in Courses safely drop selected courses with a notice and ineligible courses cannot be picked`() = runBlocking {
+        val mathId = seedCourse(
+            "MATH101", "ریاضی ۱",
+            sections = listOf("01" to listOf(0 to ("08:00" to "10:00")))
+        )
+        val physicsId = seedCourse(
+            "PHYS101", "فیزیک ۱",
+            sections = listOf("01" to listOf(1 to ("10:00" to "12:00")))
+        )
+        awaitWarmData(2)
+        withTimeout(10_000) {
+            viewModel.scheduleUiState.first { it.selectedCourseIds == setOf(mathId, physicsId) }
+        }
+
+        // Switching «در برنامه‌ساز» off on the Courses page removes the course
+        // from the runtime selection and surfaces a clear notice.
+        viewModel.onCoursesEvent(CoursesEvent.ToggleCourseSelectedForGeneration(mathId, false))
+        val dropped = withTimeout(10_000) {
+            viewModel.scheduleUiState.first { state ->
+                mathId !in state.selectedCourseIds &&
+                    state.unavailableSelectionNames.any { it.contains("ریاضی ۱") }
+            }
+        }
+        assertEquals(setOf(physicsId), dropped.selectedCourseIds)
+        assertTrue(
+            viewModel.coursesWithSections.value.first { it.course.id == mathId }
+                .course.isSelectedForGeneration.not()
+        )
+
+        // Ineligible courses stay unavailable to the picker.
+        viewModel.onScheduleEvent(ScheduleEvent.SetPlannerCourseSelected(mathId, true))
+        withTimeout(10_000) {
+            viewModel.scheduleUiState.first { it.selectedCourseIds == setOf(physicsId) }
+        }
+
+        viewModel.onScheduleEvent(ScheduleEvent.DismissPlannerSelectionNotice)
+        withTimeout(10_000) {
+            viewModel.scheduleUiState.first { it.unavailableSelectionNames.isEmpty() }
+        }
+        Unit
+    }
+
+    @Test
+    fun `generation revalidates missing groups and apply accepts a deselected eligible course`() = runBlocking {
+        val mathId = seedCourse(
+            "MATH101", "ریاضی ۱",
+            sections = listOf("01" to listOf(0 to ("08:00" to "10:00")))
+        )
+        val physicsId = seedCourse(
+            "PHYS101", "فیزیک ۱",
+            sections = listOf("01" to listOf(1 to ("10:00" to "12:00")))
+        )
+        val noGroupsId = seedCourse(
+            "NOSEC101", "درس بدون گروه", selected = true,
+            sections = emptyList()
+        )
+        awaitWarmData(3)
+
+        // A selected course without groups blocks generation with a named message.
+        viewModel.onScheduleEvent(ScheduleEvent.Generate)
+        val blocked = awaitGeneration { it.isGenerated && it.combinations.isEmpty() }
+        assertTrue(blocked.message.orEmpty().contains("درس بدون گروه"))
+        assertTrue(blocked.message.orEmpty().contains("گروه"))
+
+        // Deselecting that course only in the picker allows generation; the
+        // persisted eligibility flag stays on, and applying the complete
+        // schedule is not rejected for the eligible-but-deselected course.
+        viewModel.onScheduleEvent(ScheduleEvent.SetPlannerCourseSelected(noGroupsId, false))
+        viewModel.onScheduleEvent(ScheduleEvent.Generate)
+        val generated = awaitGeneration { it.isGenerated && it.combinations.isNotEmpty() }
+        assertTrue(generated.isComplete)
+        assertEquals(
+            setOf(mathId, physicsId),
+            generated.combinations.first().schedule.map { it.course.id }.toSet()
+        )
+        assertTrue(
+            viewModel.coursesWithSections.value.first { it.course.id == noGroupsId }
+                .course.isSelectedForGeneration
+        )
+
+        viewModel.onScheduleEvent(ScheduleEvent.RequestApplyGeneratedSchedule)
+        withTimeout(10_000) { viewModel.scheduleUiState.first { it.pendingApply != null } }
+        viewModel.onScheduleEvent(ScheduleEvent.ConfirmApplyGeneratedSchedule)
+        withTimeout(10_000) {
+            viewModel.enrolledSections.first { list ->
+                list.map { it.course.id }.toSet() == setOf(mathId, physicsId)
+            }
+        }
+        withTimeout(10_000) {
+            viewModel.scheduleUiState.first { it.pendingApply == null && !it.isSaving }
+        }
+        assertFalse(viewModel.isErrorMessage.value)
+        assertEquals(
+            setOf(mathId, physicsId),
+            db.sectionDao().getEnrolledSectionsOnce().map { it.course.id }.toSet()
+        )
+    }
+
+    @Test
+    fun `deselecting an eligible course in the picker is not rejected when applying generated plan`() = runBlocking {
+        val mathId = seedCourse(
+            "MATH101", "ریاضی ۱",
+            sections = listOf("01" to listOf(0 to ("08:00" to "10:00")))
+        )
+        val physicsId = seedCourse(
+            "PHYS101", "فیزیک ۱",
+            sections = listOf("01" to listOf(1 to ("10:00" to "12:00")))
+        )
+        // Third eligible course stays persisted as eligible but is unchecked in
+        // the picker before generation; apply completeness follows the snapshot.
+        val artId = seedCourse(
+            "ART101", "هنر", selected = true,
+            sections = listOf("01" to listOf(2 to ("08:00" to "10:00")))
+        )
+        awaitWarmData(3)
+
+        viewModel.onScheduleEvent(ScheduleEvent.SetPlannerCourseSelected(artId, false))
+        viewModel.onScheduleEvent(ScheduleEvent.Generate)
+        val generated = awaitGeneration { it.isGenerated && it.combinations.isNotEmpty() }
+        assertEquals(
+            setOf(mathId, physicsId),
+            generated.combinations.first().schedule.map { it.course.id }.toSet()
+        )
+
+        viewModel.onScheduleEvent(ScheduleEvent.RequestApplyGeneratedSchedule)
+        withTimeout(10_000) { viewModel.scheduleUiState.first { it.pendingApply != null } }
+        viewModel.onScheduleEvent(ScheduleEvent.ConfirmApplyGeneratedSchedule)
+        withTimeout(10_000) {
+            viewModel.enrolledSections.first { list ->
+                list.map { it.course.id }.toSet() == setOf(mathId, physicsId)
+            }
+        }
+        assertTrue(
+            viewModel.coursesWithSections.value.first { it.course.id == artId }
+                .course.isSelectedForGeneration
+        )
     }
 
     @Test
