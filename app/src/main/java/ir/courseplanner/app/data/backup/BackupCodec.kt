@@ -29,6 +29,8 @@ import ir.courseplanner.app.data.preferences.UserPreferences
 import ir.courseplanner.app.data.preferences.DEFAULT_EXAM_REMINDER_TIME_MINUTES
 import ir.courseplanner.app.data.preferences.DEFAULT_EXAM_REGISTRATION_FIRST_THRESHOLD_PERCENT
 import ir.courseplanner.app.data.preferences.DEFAULT_EXAM_REGISTRATION_FOLLOW_UP_THRESHOLD_PERCENT
+import ir.courseplanner.app.data.preferences.DEFAULT_QUIET_HOURS_END_MINUTES
+import ir.courseplanner.app.data.preferences.DEFAULT_QUIET_HOURS_START_MINUTES
 import ir.courseplanner.app.data.preferences.normalizeExamRegistrationThreshold
 import ir.courseplanner.app.data.preferences.normalizeExamViewMode
 import ir.courseplanner.app.data.preferences.normalizeMinutesOfDay
@@ -901,6 +903,29 @@ object BackupCodec {
         root.put("examRegistrationFollowUpDismissed", preferences.examRegistrationFollowUpDismissed)
         root.put("examRegistrationFollowUpNotified", preferences.examRegistrationFollowUpNotified)
         root.put("examViewMode", preferences.examViewMode)
+        root.put("quietHoursEnabled", preferences.quietHoursEnabled)
+        root.put("quietHoursStartMinutes", preferences.quietHoursStartMinutes)
+        root.put("quietHoursEndMinutes", preferences.quietHoursEndMinutes)
+        root.put("notificationSoundEnabled", preferences.notificationSoundEnabled)
+        root.put("notificationVibrationEnabled", preferences.notificationVibrationEnabled)
+        root.put("classNotificationsEnabled", preferences.classNotificationsEnabled)
+        root.put("classNotifyOnTimetableChange", preferences.classNotifyOnTimetableChange)
+        root.put("examNotificationsEnabled", preferences.examNotificationsEnabled)
+        root.put("attendanceNotificationsEnabled", preferences.attendanceNotificationsEnabled)
+        root.put(
+            "attendanceMissingRecordReminderEnabled",
+            preferences.attendanceMissingRecordReminderEnabled
+        )
+        root.put(
+            "attendanceAbsenceLimitReminderEnabled",
+            preferences.attendanceAbsenceLimitReminderEnabled
+        )
+        root.put("semesterNotificationsEnabled", preferences.semesterNotificationsEnabled)
+        root.put("semesterMilestoneReminderEnabled", preferences.semesterMilestoneReminderEnabled)
+        root.put(
+            "semesterMissingExamReminderEnabled",
+            preferences.semesterMissingExamReminderEnabled
+        )
         return root
     }
 
@@ -986,6 +1011,59 @@ object BackupCodec {
             ),
             examViewMode = normalizeExamViewMode(
                 root.optNullableString("examViewMode") ?: defaults.examViewMode
+            ),
+            quietHoursEnabled = root.optBoolean("quietHoursEnabled", defaults.quietHoursEnabled),
+            quietHoursStartMinutes = normalizeMinutesOfDay(
+                root.optInt("quietHoursStartMinutes", defaults.quietHoursStartMinutes),
+                DEFAULT_QUIET_HOURS_START_MINUTES
+            ),
+            quietHoursEndMinutes = normalizeMinutesOfDay(
+                root.optInt("quietHoursEndMinutes", defaults.quietHoursEndMinutes),
+                DEFAULT_QUIET_HOURS_END_MINUTES
+            ),
+            notificationSoundEnabled = root.optBoolean(
+                "notificationSoundEnabled",
+                defaults.notificationSoundEnabled
+            ),
+            notificationVibrationEnabled = root.optBoolean(
+                "notificationVibrationEnabled",
+                defaults.notificationVibrationEnabled
+            ),
+            classNotificationsEnabled = root.optBoolean(
+                "classNotificationsEnabled",
+                defaults.classNotificationsEnabled
+            ),
+            classNotifyOnTimetableChange = root.optBoolean(
+                "classNotifyOnTimetableChange",
+                defaults.classNotifyOnTimetableChange
+            ),
+            examNotificationsEnabled = root.optBoolean(
+                "examNotificationsEnabled",
+                defaults.examNotificationsEnabled
+            ),
+            attendanceNotificationsEnabled = root.optBoolean(
+                "attendanceNotificationsEnabled",
+                defaults.attendanceNotificationsEnabled
+            ),
+            attendanceMissingRecordReminderEnabled = root.optBoolean(
+                "attendanceMissingRecordReminderEnabled",
+                defaults.attendanceMissingRecordReminderEnabled
+            ),
+            attendanceAbsenceLimitReminderEnabled = root.optBoolean(
+                "attendanceAbsenceLimitReminderEnabled",
+                defaults.attendanceAbsenceLimitReminderEnabled
+            ),
+            semesterNotificationsEnabled = root.optBoolean(
+                "semesterNotificationsEnabled",
+                defaults.semesterNotificationsEnabled
+            ),
+            semesterMilestoneReminderEnabled = root.optBoolean(
+                "semesterMilestoneReminderEnabled",
+                defaults.semesterMilestoneReminderEnabled
+            ),
+            semesterMissingExamReminderEnabled = root.optBoolean(
+                "semesterMissingExamReminderEnabled",
+                defaults.semesterMissingExamReminderEnabled
             )
         )
     }

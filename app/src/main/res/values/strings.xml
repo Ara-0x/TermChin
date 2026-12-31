@@ -11,6 +11,10 @@
     <string name="widget_today_classes_label">ترم‌چین — برنامه امروز</string>
     <string name="widget_today_classes_description">فهرست کلاس‌های امروز را نشان می‌دهد</string>
     <string name="widget_today_classes_title">برنامه امروز</string>
+    <string name="widget_next_exam_label">ترم‌چین — امتحان بعدی</string>
+    <string name="widget_next_exam_description">نزدیک‌ترین امتحان پیش‌رو و شمارش معکوس روزهای باقی‌مانده</string>
+    <string name="widget_semester_progress_label">ترم‌چین — وضعیت ترم</string>
+    <string name="widget_semester_progress_description">درصد پیشرفت ترم بر اساس تاریخ شروع و طول ترم ثبت‌شده</string>
 
     <!-- روزهای هفته -->
     <string name="day_saturday">شنبه</string>

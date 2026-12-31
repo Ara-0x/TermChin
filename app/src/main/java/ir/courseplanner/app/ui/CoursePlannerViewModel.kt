@@ -61,6 +61,9 @@ import ir.courseplanner.app.engine.ScheduleEngine
 import ir.courseplanner.app.engine.ScheduleMetrics
 import ir.courseplanner.app.engine.ScoredSchedule
 import ir.courseplanner.app.engine.normalizeInstructorName
+import ir.courseplanner.app.notifications.AppNotification
+import ir.courseplanner.app.notifications.NotificationDeepLinks
+import ir.courseplanner.app.notifications.NotificationHistoryStore
 import ir.courseplanner.app.notifications.ReminderScheduler
 import ir.courseplanner.app.ui.presentation.addcourse.AddCourseEvent
 import ir.courseplanner.app.ui.presentation.addcourse.AddCourseUiState
@@ -143,7 +146,9 @@ enum class AppDestination {
     /** Full page: archived terms (name, courses, statuses, grades, credits). */
     ACADEMIC_RECORDS,
     /** Full page: recorded absences per course, editable in place. */
-    ATTENDANCE
+    ATTENDANCE,
+    /** Full page: in-app notification center (history, filters, read state). */
+    NOTIFICATIONS
 }
 
 data class ManualSessionInput(
@@ -158,7 +163,10 @@ private data class ReminderSyncInputs(
     val sections: List<SectionWithDetails>,
     val exams: List<ExamWithCourse>,
     val activeCourses: List<Course>,
-    val preferences: UserPreferences
+    val preferences: UserPreferences,
+    val attendanceRecords: List<AttendanceRecord>,
+    val attendanceOverrides: List<AttendanceSessionOverride>,
+    val attendancePolicies: List<AttendancePolicyEntity>
 )
 
 /**
@@ -348,12 +356,20 @@ class CoursePlannerViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
+            val attendanceFlow = combine(
+                repository.attendanceRecords,
+                repository.attendanceSessionStates,
+                repository.attendancePolicies
+            ) { records, overrides, policies ->
+                Triple(records, overrides, policies)
+            }
             combine(
                 repository.enrolledSections,
                 repository.exams,
                 repository.allCourses,
-                preferencesManager.preferences
-            ) { sections, exams, courses, preferences ->
+                preferencesManager.preferences,
+                attendanceFlow
+            ) { sections, exams, courses, preferences, attendance ->
                 val courseById = courses.associateBy { it.id }
                 val examItems = exams.mapNotNull { exam ->
                     courseById[exam.courseId]?.let { course -> ExamWithCourse(exam, course) }
@@ -362,7 +378,10 @@ class CoursePlannerViewModel @Inject constructor(
                     sections = sections,
                     exams = examItems,
                     activeCourses = courses.filter { !it.isArchived },
-                    preferences = preferences
+                    preferences = preferences,
+                    attendanceRecords = attendance.first,
+                    attendanceOverrides = attendance.second,
+                    attendancePolicies = attendance.third
                 )
             }
                 .distinctUntilChanged()
@@ -371,7 +390,10 @@ class CoursePlannerViewModel @Inject constructor(
                         inputs.sections,
                         inputs.exams,
                         inputs.activeCourses,
-                        inputs.preferences
+                        inputs.preferences,
+                        inputs.attendanceRecords,
+                        inputs.attendanceOverrides,
+                        inputs.attendancePolicies
                     )
                 }
         }
@@ -422,19 +444,46 @@ class CoursePlannerViewModel @Inject constructor(
         sections: List<SectionWithDetails>,
         exams: List<ExamWithCourse>,
         activeCourses: List<Course>,
-        preferences: UserPreferences
+        preferences: UserPreferences,
+        attendanceRecords: List<AttendanceRecord>,
+        attendanceOverrides: List<AttendanceSessionOverride>,
+        attendancePolicies: List<AttendancePolicyEntity>
     ) {
         val app = getApplication<Application>()
         withContext(Dispatchers.IO) {
             try {
+                val attendanceOverview = if (preferences.attendanceNotificationsEnabled) {
+                    val clock = EpochTime.clockAt(System.currentTimeMillis())
+                    AttendanceEngine.buildOverview(
+                        sections = sections,
+                        records = attendanceRecords,
+                        overrides = attendanceOverrides,
+                        policyEntities = attendancePolicies,
+                        preferences = preferences,
+                        todayEpochDay = clock.epochDay,
+                        nowMinutes = clock.minutesOfDay
+                    )
+                } else null
+                val cancelledKeys = attendanceOverrides
+                    .filter { it.isCancelled }
+                    .map { "${it.sectionId}:${it.dateEpochDay}:${ClassSession.normalizeDigits(it.startTime.trim())}" }
+                    .toSet()
                 ReminderScheduler.syncWith(
                     app,
                     sections,
                     preferences,
                     exams = exams,
-                    activeCourses = activeCourses
+                    activeCourses = activeCourses,
+                    attendanceOverview = attendanceOverview,
+                    cancelledSessionKeys = cancelledKeys
                 )
-                ScheduleWidgetUpdater.updateAllWith(app, sections, preferences)
+                ScheduleWidgetUpdater.updateAllWith(
+                    context = app,
+                    sections = sections,
+                    preferences = preferences,
+                    exams = exams,
+                    cancelledSessionKeys = cancelledKeys
+                )
             } catch (e: Exception) {
                 android.util.Log.e("CoursePlannerVM", "Background sync failed", e)
             }
@@ -454,14 +503,41 @@ class CoursePlannerViewModel @Inject constructor(
                     val exams = repository.getExamsOnce().mapNotNull { exam ->
                         courseById[exam.courseId]?.let { course -> ExamWithCourse(exam, course) }
                     }
+                    val attendanceRecords = repository.attendanceRecords.first()
+                    val attendanceOverrides = repository.attendanceSessionStates.first()
+                    val attendancePolicies = repository.attendancePolicies.first()
+                    val attendanceOverview = if (preferences.attendanceNotificationsEnabled) {
+                        val clock = EpochTime.clockAt(System.currentTimeMillis())
+                        AttendanceEngine.buildOverview(
+                            sections = sections,
+                            records = attendanceRecords,
+                            overrides = attendanceOverrides,
+                            policyEntities = attendancePolicies,
+                            preferences = preferences,
+                            todayEpochDay = clock.epochDay,
+                            nowMinutes = clock.minutesOfDay
+                        )
+                    } else null
+                    val cancelledKeys = attendanceOverrides
+                        .filter { it.isCancelled }
+                        .map { "${it.sectionId}:${it.dateEpochDay}:${ClassSession.normalizeDigits(it.startTime.trim())}" }
+                        .toSet()
                     ReminderScheduler.syncWith(
                         app,
                         sections,
                         preferences,
                         exams = exams,
-                        activeCourses = allCourses.filter { !it.isArchived }
+                        activeCourses = allCourses.filter { !it.isArchived },
+                        attendanceOverview = attendanceOverview,
+                        cancelledSessionKeys = cancelledKeys
                     )
-                    ScheduleWidgetUpdater.updateAllWith(app, sections, preferences)
+                    ScheduleWidgetUpdater.updateAllWith(
+                        context = app,
+                        sections = sections,
+                        preferences = preferences,
+                        exams = exams,
+                        cancelledSessionKeys = cancelledKeys
+                    )
                 } catch (e: Exception) {
                     android.util.Log.e("CoursePlannerVM", "Schedule refresh failed", e)
                 }
@@ -480,6 +556,66 @@ class CoursePlannerViewModel @Inject constructor(
 
     private val _currentDestination = MutableStateFlow(AppDestination.HOME)
     val currentDestination: StateFlow<AppDestination> = _currentDestination.asStateFlow()
+
+    // ---- Centralized in-app notification center state ----
+    private val notificationHistoryStore: NotificationHistoryStore
+        get() = NotificationHistoryStore.get(getApplication())
+    val notifications: StateFlow<List<AppNotification>>
+        get() = notificationHistoryStore.notifications
+
+    fun openNotificationCenter() {
+        _currentDestination.value = AppDestination.NOTIFICATIONS
+    }
+
+    fun markNotificationRead(id: String) {
+        notificationHistoryStore.markRead(id)
+    }
+
+    fun markAllNotificationsRead() {
+        notificationHistoryStore.markAllRead()
+    }
+
+    fun clearNotificationHistory() {
+        notificationHistoryStore.clear()
+    }
+
+    fun openNotification(notification: AppNotification) {
+        notificationHistoryStore.markRead(notification.id)
+        navigateByDeepLink(notification.deepLink)
+    }
+
+    /** Handles cold-start / onNewIntent deep links from system notifications and widgets. */
+    fun handleNotificationDeepLink(deepLink: String?) {
+        if (deepLink.isNullOrBlank()) return
+        navigateByDeepLink(deepLink)
+    }
+
+    private fun navigateByDeepLink(deepLink: String) {
+        when {
+            deepLink == NotificationDeepLinks.SCHEDULE ->
+                _currentDestination.value = AppDestination.SCHEDULE
+            deepLink == NotificationDeepLinks.EXAMS ->
+                _currentDestination.value = AppDestination.EXAMS
+            deepLink == NotificationDeepLinks.EXAM_ADD -> {
+                _currentDestination.value = AppDestination.EXAMS
+                openExamForm(examId = null, courseId = null)
+            }
+            deepLink == NotificationDeepLinks.ATTENDANCE ->
+                _currentDestination.value = AppDestination.ATTENDANCE
+            deepLink == NotificationDeepLinks.NOTIFICATIONS ->
+                _currentDestination.value = AppDestination.NOTIFICATIONS
+            deepLink == NotificationDeepLinks.COURSES ->
+                _currentDestination.value = AppDestination.COURSES
+            NotificationDeepLinks.examId(deepLink) != null -> {
+                _currentDestination.value = AppDestination.EXAMS
+                _examDetailsId.value = NotificationDeepLinks.examId(deepLink)
+            }
+            NotificationDeepLinks.courseId(deepLink)?.let { courseId ->
+                navigateToCourseDocuments(courseId)
+            } != null -> Unit
+            else -> _currentDestination.value = AppDestination.HOME
+        }
+    }
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -4277,6 +4413,34 @@ class CoursePlannerViewModel @Inject constructor(
                 preferencesManager.setExamReminder1DayEnabled(event.enabled)
             is SettingsEvent.SetExamRegistrationReminderEnabled ->
                 preferencesManager.setExamRegistrationReminderEnabled(event.enabled)
+            is SettingsEvent.SetQuietHoursEnabled ->
+                preferencesManager.setQuietHoursEnabled(event.enabled)
+            is SettingsEvent.SetQuietHoursStartMinutes ->
+                preferencesManager.setQuietHoursStartMinutes(event.minutes)
+            is SettingsEvent.SetQuietHoursEndMinutes ->
+                preferencesManager.setQuietHoursEndMinutes(event.minutes)
+            is SettingsEvent.SetNotificationSoundEnabled ->
+                preferencesManager.setNotificationSoundEnabled(event.enabled)
+            is SettingsEvent.SetNotificationVibrationEnabled ->
+                preferencesManager.setNotificationVibrationEnabled(event.enabled)
+            is SettingsEvent.SetClassNotificationsEnabled ->
+                preferencesManager.setClassNotificationsEnabled(event.enabled)
+            is SettingsEvent.SetClassNotifyOnTimetableChange ->
+                preferencesManager.setClassNotifyOnTimetableChange(event.enabled)
+            is SettingsEvent.SetExamNotificationsEnabled ->
+                preferencesManager.setExamNotificationsEnabled(event.enabled)
+            is SettingsEvent.SetAttendanceNotificationsEnabled ->
+                preferencesManager.setAttendanceNotificationsEnabled(event.enabled)
+            is SettingsEvent.SetAttendanceMissingRecordReminderEnabled ->
+                preferencesManager.setAttendanceMissingRecordReminderEnabled(event.enabled)
+            is SettingsEvent.SetAttendanceAbsenceLimitReminderEnabled ->
+                preferencesManager.setAttendanceAbsenceLimitReminderEnabled(event.enabled)
+            is SettingsEvent.SetSemesterNotificationsEnabled ->
+                preferencesManager.setSemesterNotificationsEnabled(event.enabled)
+            is SettingsEvent.SetSemesterMilestoneReminderEnabled ->
+                preferencesManager.setSemesterMilestoneReminderEnabled(event.enabled)
+            is SettingsEvent.SetSemesterMissingExamReminderEnabled ->
+                preferencesManager.setSemesterMissingExamReminderEnabled(event.enabled)
             is SettingsEvent.SetStudentProfile ->
                 setStudentProfile(event.name, event.major, event.semester)
             is SettingsEvent.SetCreditTarget -> setCreditTarget(event.target)

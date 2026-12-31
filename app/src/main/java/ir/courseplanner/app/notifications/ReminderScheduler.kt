@@ -7,11 +7,15 @@ import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationManagerCompat
 import ir.courseplanner.app.data.local.AppDatabase
+import ir.courseplanner.app.data.model.ClassSession
 import ir.courseplanner.app.data.model.Course
 import ir.courseplanner.app.data.model.SectionWithDetails
 import ir.courseplanner.app.data.preferences.PreferencesManager
 import ir.courseplanner.app.data.preferences.UserPreferences
+import ir.courseplanner.app.engine.AttendanceEngine
+import ir.courseplanner.app.engine.AttendanceOverview
 import ir.courseplanner.app.engine.ExamWithCourse
+import ir.courseplanner.app.util.EpochTime
 import java.util.TimeZone
 
 /** Remembers which alarm request codes this app scheduled, so stale ones are cancelled. */
@@ -60,6 +64,11 @@ object ReminderScheduler {
     const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
     const val EXTRA_KEY = "extra_key"
     const val EXTRA_REGISTRATION_STAGE = "extra_registration_stage"
+    const val EXTRA_DEEP_LINK = "extra_deep_link"
+    const val EXTRA_CATEGORY = "extra_category"
+    const val EXTRA_RELATED_COURSE_ID = "extra_related_course_id"
+    const val EXTRA_RELATED_EXAM_ID = "extra_related_exam_id"
+    const val EXTRA_SCHEDULED_TIME = "extra_scheduled_time"
 
     private const val BASE_REQUEST_CODE = 4100
 
@@ -70,6 +79,8 @@ object ReminderScheduler {
         var sections: List<SectionWithDetails> = emptyList()
         var exams: List<ExamWithCourse> = emptyList()
         var activeCourses: List<Course> = emptyList()
+        var attendanceOverview: AttendanceOverview? = null
+        var cancelledSessionKeys: Set<String> = emptySet()
         if (preferences.notificationsEnabled && preferences.isTermActive) {
             val db = AppDatabase.getDatabase(app)
             sections = db.sectionDao().getEnrolledSectionsOnce()
@@ -79,8 +90,35 @@ object ReminderScheduler {
             exams = db.examDao().getAllExamsOnce().mapNotNull { exam ->
                 courseById[exam.courseId]?.let { course -> ExamWithCourse(exam, course) }
             }
+            val overrides = db.attendanceSessionDao().getAllSessionStatesOnce()
+            cancelledSessionKeys = overrides
+                .filter { it.isCancelled }
+                .map {
+                    "${it.sectionId}:${it.dateEpochDay}:${ClassSession.normalizeDigits(it.startTime.trim())}"
+                }
+                .toSet()
+            if (preferences.attendanceNotificationsEnabled) {
+                val clock = EpochTime.clockAt(System.currentTimeMillis())
+                attendanceOverview = AttendanceEngine.buildOverview(
+                    sections = sections,
+                    records = db.attendanceDao().getAllAttendanceOnce(),
+                    overrides = overrides,
+                    policyEntities = db.attendancePolicyDao().getAllPoliciesOnce(),
+                    preferences = preferences,
+                    todayEpochDay = clock.epochDay,
+                    nowMinutes = clock.minutesOfDay
+                )
+            }
         }
-        syncWith(app, sections, preferences, exams = exams, activeCourses = activeCourses)
+        syncWith(
+            app,
+            sections,
+            preferences,
+            exams = exams,
+            activeCourses = activeCourses,
+            attendanceOverview = attendanceOverview,
+            cancelledSessionKeys = cancelledSessionKeys
+        )
     }
 
     /**
@@ -95,10 +133,14 @@ object ReminderScheduler {
         nowMillis: Long = System.currentTimeMillis(),
         tz: TimeZone = TimeZone.getDefault(),
         exams: List<ExamWithCourse> = emptyList(),
-        activeCourses: List<Course> = emptyList()
+        activeCourses: List<Course> = emptyList(),
+        attendanceOverview: AttendanceOverview? = null,
+        firedKeys: Set<String>? = null,
+        cancelledSessionKeys: Set<String> = emptySet()
     ) {
         val app = context.applicationContext
         cancelScheduledAlarms(app)
+        notifyTimetableChangeIfNeeded(app, sections, preferences, nowMillis)
         if (!preferences.notificationsEnabled || !preferences.isTermActive) {
             NotificationManagerCompat.from(app).cancelAll()
             return
@@ -109,7 +151,10 @@ object ReminderScheduler {
             nowMillis = nowMillis,
             tz = tz,
             exams = exams,
-            activeCourses = activeCourses
+            activeCourses = activeCourses,
+            attendanceOverview = attendanceOverview,
+            firedKeys = firedKeys ?: ReminderDeliveryStore.loadFiredKeys(app),
+            cancelledSessionKeys = cancelledSessionKeys
         )
         val alarmManager = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
         if (alarmManager == null || events.isEmpty()) {
@@ -126,6 +171,11 @@ object ReminderScheduler {
                 putExtra(EXTRA_BODY, event.body)
                 putExtra(EXTRA_NOTIFICATION_ID, event.notificationId)
                 putExtra(EXTRA_KEY, event.key)
+                putExtra(EXTRA_DEEP_LINK, event.deepLink)
+                putExtra(EXTRA_CATEGORY, event.category.key)
+                putExtra(EXTRA_SCHEDULED_TIME, event.triggerAtMillis)
+                event.relatedCourseId?.let { putExtra(EXTRA_RELATED_COURSE_ID, it) }
+                event.relatedExamId?.let { putExtra(EXTRA_RELATED_EXAM_ID, it) }
                 if (event.kind == ReminderKind.REGISTRATION) {
                     val stage = event.key.split(":").getOrNull(1)?.toIntOrNull() ?: 1
                     putExtra(EXTRA_REGISTRATION_STAGE, stage)
@@ -142,6 +192,61 @@ object ReminderScheduler {
         }
         ReminderAlarmStore.saveCodes(app, codes)
     }
+
+    /**
+     * Detects a real timetable change (added/removed/moved sessions) since the
+     * last sync and records a calm in-app class change notice, resyncing all
+     * class alarms from the new timetable. The first sync only stores a baseline.
+     */
+    private fun notifyTimetableChangeIfNeeded(
+        context: Context,
+        sections: List<SectionWithDetails>,
+        preferences: UserPreferences,
+        nowMillis: Long
+    ) {
+        val signature = sections
+            .flatMap { section ->
+                section.sessions.map { session ->
+                    "${section.section.id}:${session.id}:${session.dayOfWeek}:" +
+                        "${session.startTime}:${session.endTime}:${session.weekType}:${session.location}"
+                }
+            }
+            .sorted()
+            .joinToString("|")
+            .hashCode()
+            .toString()
+        val prefs = context.getSharedPreferences(TIMETABLE_PREFS, Context.MODE_PRIVATE)
+        val previous = prefs.getString(KEY_TIMETABLE_SIGNATURE, null)
+        if (previous != signature) {
+            prefs.edit().putString(KEY_TIMETABLE_SIGNATURE, signature).apply()
+            val changed = previous != null
+            if (changed &&
+                preferences.notificationsEnabled &&
+                preferences.isTermActive &&
+                preferences.classNotificationsEnabled &&
+                preferences.classNotifyOnTimetableChange
+            ) {
+                NotificationHistoryStore.get(context).add(
+                    AppNotification(
+                        id = "timetable-change:$previous:$signature",
+                        category = NotificationCategory.CLASS,
+                        title = "برنامهٔ کلاس‌ها به‌روزرسانی شد",
+                        message = "زمان‌بندی کلاس‌ها تغییر کرده است؛ یادآوری‌ها بر اساس برنامهٔ جدید تنظیم شدند.",
+                        timestampMillis = nowMillis,
+                        scheduledTimeMillis = null,
+                        relatedCourseId = null,
+                        relatedExamId = null,
+                        isRead = false,
+                        deliveryStatus = DeliveryStatus.IN_APP_ONLY,
+                        deepLink = NotificationDeepLinks.SCHEDULE
+                    )
+                )
+            }
+        }
+    }
+
+    private const val TIMETABLE_PREFS = "reminder_timetable_state"
+    private const val KEY_TIMETABLE_SIGNATURE = "timetable_signature"
 
     private fun scheduleAlarm(
         alarmManager: AlarmManager,

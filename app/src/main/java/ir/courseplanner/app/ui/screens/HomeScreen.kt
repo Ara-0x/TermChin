@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.School
@@ -121,9 +122,12 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.homeUiState.collectAsStateWithLifecycle()
+    val notifications by viewModel.notifications.collectAsStateWithLifecycle()
     HomeContent(
         state = state,
         onEvent = viewModel::onHomeEvent,
+        unreadNotifications = notifications.count { !it.isRead },
+        onOpenNotifications = viewModel::openNotificationCenter,
         modifier = modifier,
     )
 }
@@ -133,7 +137,9 @@ fun HomeScreen(
 internal fun HomeContent(
     state: HomeUiState,
     onEvent: (HomeEvent) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    unreadNotifications: Int = 0,
+    onOpenNotifications: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val enrolledSections = state.enrolledSections
@@ -254,6 +260,8 @@ internal fun HomeContent(
             onEndTerm = { showEndTermConfirm = true },
             onAcademicRecords = { onEvent(HomeEvent.OpenAcademicRecords) },
             onStartNewTerm = { onEvent(HomeEvent.RequestStartNewTerm) },
+            unreadNotifications = unreadNotifications,
+            onOpenNotifications = onOpenNotifications,
             modifier = Modifier.dashboardEntrance(0)
         )
 
@@ -1109,6 +1117,8 @@ internal fun DashboardHeader(
     onEndTerm: () -> Unit = {},
     onAcademicRecords: () -> Unit = {},
     onStartNewTerm: () -> Unit = {},
+    unreadNotifications: Int = 0,
+    onOpenNotifications: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showTermMenu by remember { mutableStateOf(false) }
@@ -1200,6 +1210,51 @@ internal fun DashboardHeader(
 
             Spacer(modifier = Modifier.width(8.dp))
 
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+            Box {
+                IconButton(
+                    onClick = onOpenNotifications,
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(scheme.surface)
+                        .border(
+                            1.dp,
+                            scheme.outlineVariant.copy(alpha = 0.8f),
+                            CircleShape
+                        )
+                        .testTag("home_notifications_button")
+                ) {
+                    Icon(
+                        Icons.Default.Notifications,
+                        contentDescription = "اعلان‌ها",
+                        tint = scheme.onSurfaceVariant
+                    )
+                }
+                if (unreadNotifications > 0) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(17.dp)
+                            .clip(CircleShape)
+                            .background(scheme.error)
+                            .testTag("home_notifications_badge"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (unreadNotifications > 99) "۹۹+" else
+                                JalaliDate.toFaDigits(unreadNotifications),
+                            color = scheme.onError,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
             Box {
                 IconButton(
                     onClick = { showTermMenu = true },
@@ -1258,6 +1313,7 @@ internal fun DashboardHeader(
                         }
                     )
                 }
+            }
             }
         }
 

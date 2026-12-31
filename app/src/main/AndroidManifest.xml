@@ -116,7 +116,7 @@
                 android:resource="@xml/update_file_paths" />
         </provider>
 
-        <!-- Two home-screen widget sizes: next class (small) and today's list (large). -->
+        <!-- Four resizable home-screen widgets, each rendered at small/medium/large. -->
         <receiver
             android:name=".widget.NextClassWidgetProvider"
             android:exported="false"
@@ -139,6 +139,30 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_info_today_classes" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.NextExamWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_next_exam_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_next_exam" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.SemesterProgressWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_semester_progress_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_semester_progress" />
         </receiver>
 
         <!-- Local reminder alarm target (explicit PendingIntent, not exported). -->

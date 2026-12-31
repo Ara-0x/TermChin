@@ -50,6 +50,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import ir.courseplanner.app.data.importer.PortalFileIntent
 import ir.courseplanner.app.data.importer.PortalFileReader
 import ir.courseplanner.app.data.preferences.ThemeMode
+import ir.courseplanner.app.notifications.NotificationDeepLinks
 import ir.courseplanner.app.ui.AppDestination
 import ir.courseplanner.app.ui.CoursePlannerViewModel
 import ir.courseplanner.app.ui.presentation.app.AppEvent
@@ -64,6 +65,7 @@ import ir.courseplanner.app.ui.screens.DocumentsScreen
 import ir.courseplanner.app.ui.screens.EndTermScreen
 import ir.courseplanner.app.ui.screens.ExamsScreen
 import ir.courseplanner.app.ui.screens.HomeScreen
+import ir.courseplanner.app.ui.screens.NotificationCenterScreen
 import ir.courseplanner.app.ui.screens.PassedCoursesScreen
 import ir.courseplanner.app.ui.screens.ScheduleScreen
 import ir.courseplanner.app.ui.screens.SettingsScreen
@@ -96,6 +98,7 @@ class MainActivity : ComponentActivity() {
         // import the file a second time.
         if (savedInstanceState == null) {
             handlePortalOpenIntent(intent)
+            handleNotificationDeepLinkIntent(intent)
         }
         setContent {
             val preferences by viewModel.userPreferences.collectAsStateWithLifecycle()
@@ -136,6 +139,13 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handlePortalOpenIntent(intent)
+        handleNotificationDeepLinkIntent(intent)
+    }
+
+    /** Routes a tapped system notification / widget deep link into the shared ViewModel. */
+    private fun handleNotificationDeepLinkIntent(intent: Intent?) {
+        val deepLink = intent?.getStringExtra(NotificationDeepLinks.EXTRA_DEEP_LINK)
+        if (!deepLink.isNullOrBlank()) viewModel.handleNotificationDeepLink(deepLink)
     }
 
     /**
@@ -354,7 +364,8 @@ private fun CoursePlannerShell(
                     currentDestination != AppDestination.END_TERM &&
                     currentDestination != AppDestination.ACADEMIC_RECORDS &&
                     currentDestination != AppDestination.ATTENDANCE &&
-                    currentDestination != AppDestination.DOCUMENTS
+                    currentDestination != AppDestination.DOCUMENTS &&
+                    currentDestination != AppDestination.NOTIFICATIONS
                 ) {
                     TermChinBottomBar(
                         current = currentDestination,
@@ -414,6 +425,7 @@ private fun CoursePlannerShell(
                     AppDestination.END_TERM -> EndTermScreen(viewModel = viewModel, modifier = screenModifier)
                     AppDestination.ACADEMIC_RECORDS -> AcademicRecordsScreen(viewModel = viewModel, modifier = screenModifier)
                     AppDestination.ATTENDANCE -> AttendanceScreen(viewModel = viewModel, modifier = screenModifier)
+                    AppDestination.NOTIFICATIONS -> NotificationCenterScreen(viewModel = viewModel, modifier = screenModifier)
                 }
             }
         }

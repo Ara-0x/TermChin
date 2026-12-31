@@ -43,6 +43,20 @@ sealed interface SettingsEvent : UiEvent {
     data class SetExamReminder3Days(val enabled: Boolean) : SettingsEvent
     data class SetExamReminder1Day(val enabled: Boolean) : SettingsEvent
     data class SetExamRegistrationReminderEnabled(val enabled: Boolean) : SettingsEvent
+    data class SetQuietHoursEnabled(val enabled: Boolean) : SettingsEvent
+    data class SetQuietHoursStartMinutes(val minutes: Int) : SettingsEvent
+    data class SetQuietHoursEndMinutes(val minutes: Int) : SettingsEvent
+    data class SetNotificationSoundEnabled(val enabled: Boolean) : SettingsEvent
+    data class SetNotificationVibrationEnabled(val enabled: Boolean) : SettingsEvent
+    data class SetClassNotificationsEnabled(val enabled: Boolean) : SettingsEvent
+    data class SetClassNotifyOnTimetableChange(val enabled: Boolean) : SettingsEvent
+    data class SetExamNotificationsEnabled(val enabled: Boolean) : SettingsEvent
+    data class SetAttendanceNotificationsEnabled(val enabled: Boolean) : SettingsEvent
+    data class SetAttendanceMissingRecordReminderEnabled(val enabled: Boolean) : SettingsEvent
+    data class SetAttendanceAbsenceLimitReminderEnabled(val enabled: Boolean) : SettingsEvent
+    data class SetSemesterNotificationsEnabled(val enabled: Boolean) : SettingsEvent
+    data class SetSemesterMilestoneReminderEnabled(val enabled: Boolean) : SettingsEvent
+    data class SetSemesterMissingExamReminderEnabled(val enabled: Boolean) : SettingsEvent
     data class SetStudentProfile(
         val name: String,
         val major: String,

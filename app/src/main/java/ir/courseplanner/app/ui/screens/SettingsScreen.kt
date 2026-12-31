@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -2620,20 +2621,82 @@ private fun NotificationsPanel(
             )
         }
 
-        if (preferences.notificationsEnabled &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            !ReminderNotifications.hasNotificationPermission(context)
-        ) {
-            Text(
-                text = "اجازهٔ نمایش اعلان‌ها برای ترم‌چین در تنظیمات سیستم فعال نیست؛ تا فعال نشود یادآوری‌ها نمایش داده نمی‌شوند.",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.testTag("notifications_permission_warning")
+        // OS permission state is deliberately separate from the in-app master
+        // switch above: even when the system blocks banner notifications, every
+        // reminder still lands in the in-app Notification Center.
+        val systemPermissionGranted = ReminderNotifications.hasNotificationPermission(context)
+        Text(
+            text = if (systemPermissionGranted) {
+                "اجازهٔ نمایش اعلان در سیستم‌عامل فعال است."
+            } else {
+                "اجازهٔ نمایش اعلان در سیستم‌عامل فعال نیست؛ یادآوری‌ها همچنان در مرکز اعلان‌های برنامه ثبت می‌شوند تا آن را فعال کنی."
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = if (systemPermissionGranted) {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            } else {
+                MaterialTheme.colorScheme.error
+            },
+            modifier = Modifier.testTag(
+                if (preferences.notificationsEnabled && !systemPermissionGranted) {
+                    "notifications_permission_warning"
+                } else {
+                    "notifications_permission_status"
+                }
             )
+        )
+        if (!systemPermissionGranted) {
+            SettingsSoftButton(
+                onClick = {
+                    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    try {
+                        context.startActivity(intent)
+                    } catch (_: Exception) {
+                        try {
+                            context.startActivity(
+                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                    data = Uri.fromParts("package", context.packageName, null)
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                            )
+                        } catch (_: Exception) {
+                            // No system settings activity available on this device.
+                        }
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("open_system_notification_settings_button")
+            ) {
+                Icon(Icons.Default.Notifications, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("باز کردن تنظیمات اعلان‌های سیستم", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
         }
 
         Text(
-            text = "زمان یادآوری پیش از شروع کلاس یا امتحان:",
+            text = "اعلان‌های کلاس‌ها",
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        SettingsToggleRow(
+            title = "یادآوری کلاس‌ها روشن باشد",
+            checked = preferences.classNotificationsEnabled,
+            onCheckedChange = { onEvent(SettingsEvent.SetClassNotificationsEnabled(it)) },
+            testTag = "class_notifications_switch"
+        )
+        SettingsToggleRow(
+            title = "اعلان تغییر برنامهٔ کلاس‌ها",
+            checked = preferences.classNotifyOnTimetableChange,
+            onCheckedChange = { onEvent(SettingsEvent.SetClassNotifyOnTimetableChange(it)) },
+            testTag = "timetable_change_notifications_switch"
+        )
+
+        Text(
+            text = "زمان یادآوری پیش از شروع کلاس:",
             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
             color = MaterialTheme.colorScheme.onSurface
         )
@@ -2703,6 +2766,17 @@ private fun NotificationsPanel(
         HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
 
         Text(
+            text = "اعلان‌های امتحان‌ها",
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        SettingsToggleRow(
+            title = "یادآوری امتحان‌ها روشن باشد",
+            checked = preferences.examNotificationsEnabled,
+            onCheckedChange = { onEvent(SettingsEvent.SetExamNotificationsEnabled(it)) },
+            testTag = "exam_notifications_switch"
+        )
+        Text(
             text = "یادآوری‌های امتحان (پیش‌فرض سراسری)",
             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
             color = MaterialTheme.colorScheme.onSurface
@@ -2740,7 +2814,170 @@ private fun NotificationsPanel(
         HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
 
         Text(
-            text = "ویجت صفحهٔ اصلی: «ترم‌چین — کلاس بعدی» (ساعت و نام درس بعدی) و «ترم‌چین — برنامه امروز» (فهرست کلاس‌های امروز). برای افزودن، روی صفحهٔ اصلی گوشی نگه دارید و از بخش «ویجت‌ها» یکی را انتخاب کنید.",
+            text = "اعلان‌های حضور و غیاب",
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+            text = "جلسات ثبت‌نشده هرگز خودکار غایب نمی‌شوند؛ این اعلان‌ها فقط یادآوری می‌کنند و هشدار سقف غیبت تنها وقتی سیاست غیبت واقعی تنظیم شده باشد نمایش داده می‌شود.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        SettingsToggleRow(
+            title = "اعلان‌های حضور و غیاب روشن باشد",
+            checked = preferences.attendanceNotificationsEnabled,
+            onCheckedChange = { onEvent(SettingsEvent.SetAttendanceNotificationsEnabled(it)) },
+            testTag = "attendance_notifications_switch"
+        )
+        SettingsToggleRow(
+            title = "یادآوری جلسات بدون ثبت حضور",
+            checked = preferences.attendanceMissingRecordReminderEnabled,
+            onCheckedChange = {
+                onEvent(SettingsEvent.SetAttendanceMissingRecordReminderEnabled(it))
+            },
+            testTag = "attendance_missing_record_switch"
+        )
+        SettingsToggleRow(
+            title = "هشدار نزدیک شدن به سقف غیبت",
+            checked = preferences.attendanceAbsenceLimitReminderEnabled,
+            onCheckedChange = {
+                onEvent(SettingsEvent.SetAttendanceAbsenceLimitReminderEnabled(it))
+            },
+            testTag = "attendance_absence_limit_switch"
+        )
+
+        HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+
+        Text(
+            text = "اعلان‌های ترم",
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        SettingsToggleRow(
+            title = "اعلان‌های ترم روشن باشد",
+            checked = preferences.semesterNotificationsEnabled,
+            onCheckedChange = { onEvent(SettingsEvent.SetSemesterNotificationsEnabled(it)) },
+            testTag = "semester_notifications_switch"
+        )
+        SettingsToggleRow(
+            title = "یادآوری نقاط عطف ترم (نیمه و روزهای پایانی)",
+            checked = preferences.semesterMilestoneReminderEnabled,
+            onCheckedChange = {
+                onEvent(SettingsEvent.SetSemesterMilestoneReminderEnabled(it))
+            },
+            testTag = "semester_milestone_switch"
+        )
+        SettingsToggleRow(
+            title = "یادآوری ثبت تاریخ امتحانات (۷۰٪ و پیگیری ۸۰٪)",
+            checked = preferences.semesterMissingExamReminderEnabled,
+            onCheckedChange = {
+                onEvent(SettingsEvent.SetSemesterMissingExamReminderEnabled(it))
+            },
+            testTag = "semester_missing_exam_switch"
+        )
+
+        HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+
+        Text(
+            text = "صدا، لرزش و ساعات سکوت",
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        SettingsToggleRow(
+            title = "پخش صدای اعلان",
+            checked = preferences.notificationSoundEnabled,
+            onCheckedChange = { onEvent(SettingsEvent.SetNotificationSoundEnabled(it)) },
+            testTag = "notification_sound_switch"
+        )
+        SettingsToggleRow(
+            title = "لرزش اعلان",
+            checked = preferences.notificationVibrationEnabled,
+            onCheckedChange = { onEvent(SettingsEvent.SetNotificationVibrationEnabled(it)) },
+            testTag = "notification_vibration_switch"
+        )
+        SettingsToggleRow(
+            title = "ساعات سکوت (اعلان سیستمی در این بازه نمایش داده نمی‌شود)",
+            checked = preferences.quietHoursEnabled,
+            onCheckedChange = { onEvent(SettingsEvent.SetQuietHoursEnabled(it)) },
+            testTag = "quiet_hours_switch"
+        )
+        if (preferences.quietHoursEnabled) {
+            Text(
+                text = "شروع ساعات سکوت:",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(21, 22, 23).forEach { hour ->
+                    val selected = preferences.quietHoursStartMinutes == hour * 60
+                    FilterChip(
+                        selected = selected,
+                        onClick = {
+                            onEvent(SettingsEvent.SetQuietHoursStartMinutes(hour * 60))
+                        },
+                        label = {
+                            Text(
+                                text = "${JalaliDate.toFaDigits(hour)}:۰۰",
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                            )
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("quiet_hours_start_${hour}_chip"),
+                        shape = TermChinDesign.PillShape,
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    )
+                }
+            }
+            Text(
+                text = "پایان ساعات سکوت:",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(6, 7, 8).forEach { hour ->
+                    val selected = preferences.quietHoursEndMinutes == hour * 60
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onEvent(SettingsEvent.SetQuietHoursEndMinutes(hour * 60)) },
+                        label = {
+                            Text(
+                                text = "${JalaliDate.toFaDigits(hour)}:۰۰",
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                            )
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("quiet_hours_end_${hour}_chip"),
+                        shape = TermChinDesign.PillShape,
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    )
+                }
+            }
+        }
+
+        HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+
+        Text(
+            text = "ویجت‌های صفحهٔ اصلی: «ترم‌چین — کلاس بعدی»، «ترم‌چین — برنامه امروز»، «ترم‌چین — امتحان بعدی» و «ترم‌چین — وضعیت ترم» (هر چهار ویجت در اندازه‌های کوچک، متوسط و بزرگ). برای افزودن، روی صفحهٔ اصلی گوشی نگه دارید و از بخش «ویجت‌ها» یکی را انتخاب کنید.",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.testTag("widget_hint_text")

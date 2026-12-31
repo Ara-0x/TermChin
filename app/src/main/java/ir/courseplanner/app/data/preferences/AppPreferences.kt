@@ -160,8 +160,52 @@ data class UserPreferences(
     /** Local notification for the follow-up registration reminder was posted. */
     val examRegistrationFollowUpNotified: Boolean = false,
     /** Last selected Exams page view: [EXAM_VIEW_MODE_CALENDAR] or [EXAM_VIEW_MODE_LIST]. */
-    val examViewMode: String = DEFAULT_EXAM_VIEW_MODE
+    val examViewMode: String = DEFAULT_EXAM_VIEW_MODE,
+    // ---- Centralized notification preferences (v2.26) ----
+    /** Suppress system notifications during the configured quiet window (in-app history still records them). */
+    val quietHoursEnabled: Boolean = false,
+    /** Quiet-hours start, minutes since local midnight (default 22:00). */
+    val quietHoursStartMinutes: Int = DEFAULT_QUIET_HOURS_START_MINUTES,
+    /** Quiet-hours end, minutes since local midnight (default 07:00). */
+    val quietHoursEndMinutes: Int = DEFAULT_QUIET_HOURS_END_MINUTES,
+    /** Play notification sound for reminders. */
+    val notificationSoundEnabled: Boolean = true,
+    /** Vibrate for reminders. */
+    val notificationVibrationEnabled: Boolean = true,
+    /** Enable class reminders. */
+    val classNotificationsEnabled: Boolean = true,
+    /** Remind when the timetable changes a class time/date. */
+    val classNotifyOnTimetableChange: Boolean = true,
+    /** Enable exam reminders (exam center 7/3/1 + night-before/day-of). */
+    val examNotificationsEnabled: Boolean = true,
+    /** Enable attendance reminders. */
+    val attendanceNotificationsEnabled: Boolean = true,
+    /** Remind about completed sessions that still have no attendance decision. */
+    val attendanceMissingRecordReminderEnabled: Boolean = true,
+    /** Warn when the configured absence limit is approached/reached/exceeded. */
+    val attendanceAbsenceLimitReminderEnabled: Boolean = true,
+    /** Enable semester reminders. */
+    val semesterNotificationsEnabled: Boolean = true,
+    /** Milestone reminders during the term (halfway / near end). */
+    val semesterMilestoneReminderEnabled: Boolean = true,
+    /** Missing-exam-date registration reminders at ~70% and one follow-up at ~80%. */
+    val semesterMissingExamReminderEnabled: Boolean = true
 )
+
+const val DEFAULT_QUIET_HOURS_START_MINUTES = 22 * 60
+const val DEFAULT_QUIET_HOURS_END_MINUTES = 7 * 60
+
+/** A quiet-hours window may wrap midnight (22:00–07:00). Start == end means always quiet. */
+fun isWithinQuietHours(minutesOfDay: Int, startMinutes: Int, endMinutes: Int): Boolean {
+    val m = minutesOfDay.coerceIn(0, 1439)
+    val s = startMinutes.coerceIn(0, 1439)
+    val e = endMinutes.coerceIn(0, 1439)
+    return when {
+        s == e -> true
+        s < e -> m in s until e
+        else -> m >= s || m < e
+    }
+}
 
 const val DEFAULT_EXAM_REMINDER_TIME_MINUTES = 12 * 60
 const val DEFAULT_EXAM_REGISTRATION_FIRST_THRESHOLD_PERCENT = 70
@@ -307,6 +351,72 @@ class PreferencesManager @Inject constructor(
     /** Accepts only 10, 15 or 30 minutes; anything else normalizes to 15. */
     fun setReminderLeadMinutes(minutes: Int) {
         update { it[KEY_REMINDER_LEAD_MINUTES] = normalizeReminderLeadMinutes(minutes) }
+    }
+
+    fun setQuietHoursEnabled(enabled: Boolean) {
+        update { it[KEY_QUIET_HOURS_ENABLED] = enabled }
+    }
+
+    fun setQuietHoursStartMinutes(minutes: Int) {
+        update {
+            it[KEY_QUIET_HOURS_START] = normalizeMinutesOfDay(
+                minutes,
+                DEFAULT_QUIET_HOURS_START_MINUTES
+            )
+        }
+    }
+
+    fun setQuietHoursEndMinutes(minutes: Int) {
+        update {
+            it[KEY_QUIET_HOURS_END] = normalizeMinutesOfDay(
+                minutes,
+                DEFAULT_QUIET_HOURS_END_MINUTES
+            )
+        }
+    }
+
+    fun setNotificationSoundEnabled(enabled: Boolean) {
+        update { it[KEY_NOTIFICATION_SOUND] = enabled }
+    }
+
+    fun setNotificationVibrationEnabled(enabled: Boolean) {
+        update { it[KEY_NOTIFICATION_VIBRATION] = enabled }
+    }
+
+    fun setClassNotificationsEnabled(enabled: Boolean) {
+        update { it[KEY_CLASS_NOTIFICATIONS] = enabled }
+    }
+
+    fun setClassNotifyOnTimetableChange(enabled: Boolean) {
+        update { it[KEY_CLASS_TIMETABLE_CHANGE] = enabled }
+    }
+
+    fun setExamNotificationsEnabled(enabled: Boolean) {
+        update { it[KEY_EXAM_NOTIFICATIONS] = enabled }
+    }
+
+    fun setAttendanceNotificationsEnabled(enabled: Boolean) {
+        update { it[KEY_ATTENDANCE_NOTIFICATIONS] = enabled }
+    }
+
+    fun setAttendanceMissingRecordReminderEnabled(enabled: Boolean) {
+        update { it[KEY_ATTENDANCE_MISSING_RECORD] = enabled }
+    }
+
+    fun setAttendanceAbsenceLimitReminderEnabled(enabled: Boolean) {
+        update { it[KEY_ATTENDANCE_ABSENCE_LIMIT] = enabled }
+    }
+
+    fun setSemesterNotificationsEnabled(enabled: Boolean) {
+        update { it[KEY_SEMESTER_NOTIFICATIONS] = enabled }
+    }
+
+    fun setSemesterMilestoneReminderEnabled(enabled: Boolean) {
+        update { it[KEY_SEMESTER_MILESTONE] = enabled }
+    }
+
+    fun setSemesterMissingExamReminderEnabled(enabled: Boolean) {
+        update { it[KEY_SEMESTER_MISSING_EXAM] = enabled }
     }
 
     fun setExamReminder7DaysEnabled(enabled: Boolean) {
@@ -468,6 +578,28 @@ class PreferencesManager @Inject constructor(
             prefs[KEY_EXAM_REGISTRATION_FOLLOW_UP_NOTIFIED] =
                 preferences.examRegistrationFollowUpNotified
             prefs[KEY_EXAM_VIEW_MODE] = normalizeExamViewMode(preferences.examViewMode)
+            prefs[KEY_QUIET_HOURS_ENABLED] = preferences.quietHoursEnabled
+            prefs[KEY_QUIET_HOURS_START] = normalizeMinutesOfDay(
+                preferences.quietHoursStartMinutes,
+                DEFAULT_QUIET_HOURS_START_MINUTES
+            )
+            prefs[KEY_QUIET_HOURS_END] = normalizeMinutesOfDay(
+                preferences.quietHoursEndMinutes,
+                DEFAULT_QUIET_HOURS_END_MINUTES
+            )
+            prefs[KEY_NOTIFICATION_SOUND] = preferences.notificationSoundEnabled
+            prefs[KEY_NOTIFICATION_VIBRATION] = preferences.notificationVibrationEnabled
+            prefs[KEY_CLASS_NOTIFICATIONS] = preferences.classNotificationsEnabled
+            prefs[KEY_CLASS_TIMETABLE_CHANGE] = preferences.classNotifyOnTimetableChange
+            prefs[KEY_EXAM_NOTIFICATIONS] = preferences.examNotificationsEnabled
+            prefs[KEY_ATTENDANCE_NOTIFICATIONS] = preferences.attendanceNotificationsEnabled
+            prefs[KEY_ATTENDANCE_MISSING_RECORD] =
+                preferences.attendanceMissingRecordReminderEnabled
+            prefs[KEY_ATTENDANCE_ABSENCE_LIMIT] =
+                preferences.attendanceAbsenceLimitReminderEnabled
+            prefs[KEY_SEMESTER_NOTIFICATIONS] = preferences.semesterNotificationsEnabled
+            prefs[KEY_SEMESTER_MILESTONE] = preferences.semesterMilestoneReminderEnabled
+            prefs[KEY_SEMESTER_MISSING_EXAM] = preferences.semesterMissingExamReminderEnabled
         }
     }
 
@@ -505,6 +637,20 @@ class PreferencesManager @Inject constructor(
             prefs.remove(KEY_EXAM_REGISTRATION_FOLLOW_UP_DISMISSED)
             prefs.remove(KEY_EXAM_REGISTRATION_FOLLOW_UP_NOTIFIED)
             prefs.remove(KEY_EXAM_VIEW_MODE)
+            prefs.remove(KEY_QUIET_HOURS_ENABLED)
+            prefs.remove(KEY_QUIET_HOURS_START)
+            prefs.remove(KEY_QUIET_HOURS_END)
+            prefs.remove(KEY_NOTIFICATION_SOUND)
+            prefs.remove(KEY_NOTIFICATION_VIBRATION)
+            prefs.remove(KEY_CLASS_NOTIFICATIONS)
+            prefs.remove(KEY_CLASS_TIMETABLE_CHANGE)
+            prefs.remove(KEY_EXAM_NOTIFICATIONS)
+            prefs.remove(KEY_ATTENDANCE_NOTIFICATIONS)
+            prefs.remove(KEY_ATTENDANCE_MISSING_RECORD)
+            prefs.remove(KEY_ATTENDANCE_ABSENCE_LIMIT)
+            prefs.remove(KEY_SEMESTER_NOTIFICATIONS)
+            prefs.remove(KEY_SEMESTER_MILESTONE)
+            prefs.remove(KEY_SEMESTER_MISSING_EXAM)
             // Legacy study-planner keys from unreleased builds are cleaned too.
             prefs.remove(stringPreferencesKey("exam_reminder_days_before"))
             prefs.remove(intPreferencesKey("exam_day_reminder_time_minutes"))
@@ -596,7 +742,29 @@ class PreferencesManager @Inject constructor(
                 this[KEY_EXAM_REGISTRATION_FOLLOW_UP_DISMISSED] ?: false,
             examRegistrationFollowUpNotified =
                 this[KEY_EXAM_REGISTRATION_FOLLOW_UP_NOTIFIED] ?: false,
-            examViewMode = normalizeExamViewMode(this[KEY_EXAM_VIEW_MODE])
+            examViewMode = normalizeExamViewMode(this[KEY_EXAM_VIEW_MODE]),
+            quietHoursEnabled = this[KEY_QUIET_HOURS_ENABLED] ?: false,
+            quietHoursStartMinutes = normalizeMinutesOfDay(
+                this[KEY_QUIET_HOURS_START] ?: DEFAULT_QUIET_HOURS_START_MINUTES,
+                DEFAULT_QUIET_HOURS_START_MINUTES
+            ),
+            quietHoursEndMinutes = normalizeMinutesOfDay(
+                this[KEY_QUIET_HOURS_END] ?: DEFAULT_QUIET_HOURS_END_MINUTES,
+                DEFAULT_QUIET_HOURS_END_MINUTES
+            ),
+            notificationSoundEnabled = this[KEY_NOTIFICATION_SOUND] ?: true,
+            notificationVibrationEnabled = this[KEY_NOTIFICATION_VIBRATION] ?: true,
+            classNotificationsEnabled = this[KEY_CLASS_NOTIFICATIONS] ?: true,
+            classNotifyOnTimetableChange = this[KEY_CLASS_TIMETABLE_CHANGE] ?: true,
+            examNotificationsEnabled = this[KEY_EXAM_NOTIFICATIONS] ?: true,
+            attendanceNotificationsEnabled = this[KEY_ATTENDANCE_NOTIFICATIONS] ?: true,
+            attendanceMissingRecordReminderEnabled =
+                this[KEY_ATTENDANCE_MISSING_RECORD] ?: true,
+            attendanceAbsenceLimitReminderEnabled =
+                this[KEY_ATTENDANCE_ABSENCE_LIMIT] ?: true,
+            semesterNotificationsEnabled = this[KEY_SEMESTER_NOTIFICATIONS] ?: true,
+            semesterMilestoneReminderEnabled = this[KEY_SEMESTER_MILESTONE] ?: true,
+            semesterMissingExamReminderEnabled = this[KEY_SEMESTER_MISSING_EXAM] ?: true
         )
     }
 
@@ -639,6 +807,28 @@ class PreferencesManager @Inject constructor(
         private val KEY_EXAM_REGISTRATION_FOLLOW_UP_NOTIFIED =
             booleanPreferencesKey("exam_registration_follow_up_notified")
         private val KEY_EXAM_VIEW_MODE = stringPreferencesKey("exam_view_mode")
+        private val KEY_QUIET_HOURS_ENABLED = booleanPreferencesKey("quiet_hours_enabled")
+        private val KEY_QUIET_HOURS_START = intPreferencesKey("quiet_hours_start_minutes")
+        private val KEY_QUIET_HOURS_END = intPreferencesKey("quiet_hours_end_minutes")
+        private val KEY_NOTIFICATION_SOUND = booleanPreferencesKey("notification_sound_enabled")
+        private val KEY_NOTIFICATION_VIBRATION =
+            booleanPreferencesKey("notification_vibration_enabled")
+        private val KEY_CLASS_NOTIFICATIONS = booleanPreferencesKey("class_notifications_enabled")
+        private val KEY_CLASS_TIMETABLE_CHANGE =
+            booleanPreferencesKey("class_timetable_change_notifications_enabled")
+        private val KEY_EXAM_NOTIFICATIONS = booleanPreferencesKey("exam_notifications_enabled")
+        private val KEY_ATTENDANCE_NOTIFICATIONS =
+            booleanPreferencesKey("attendance_notifications_enabled")
+        private val KEY_ATTENDANCE_MISSING_RECORD =
+            booleanPreferencesKey("attendance_missing_record_reminder_enabled")
+        private val KEY_ATTENDANCE_ABSENCE_LIMIT =
+            booleanPreferencesKey("attendance_absence_limit_reminder_enabled")
+        private val KEY_SEMESTER_NOTIFICATIONS =
+            booleanPreferencesKey("semester_notifications_enabled")
+        private val KEY_SEMESTER_MILESTONE =
+            booleanPreferencesKey("semester_milestone_reminder_enabled")
+        private val KEY_SEMESTER_MISSING_EXAM =
+            booleanPreferencesKey("semester_missing_exam_reminder_enabled")
         private val KEY_LAST_PROMPTED_UPDATE_VERSION =
             stringPreferencesKey("last_prompted_update_version")
         // NOTE: the old "release_clean_courses_v1" marker was removed in v2.5.0.

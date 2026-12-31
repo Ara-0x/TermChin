@@ -12,17 +12,60 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import ir.courseplanner.app.MainActivity
 import ir.courseplanner.app.R
+import ir.courseplanner.app.data.preferences.UserPreferences
+import ir.courseplanner.app.data.preferences.isWithinQuietHours
 
-/** Independent local notification channels for class, exam and registration reminders. */
-enum class ReminderKind(val channelId: String) {
-    CLASS(CHANNEL_CLASS),
-    EXAM(CHANNEL_EXAM),
-    REGISTRATION(CHANNEL_EXAM_REGISTRATION)
+/** Independent local notification channels for every reminder category. */
+enum class ReminderKind(val channelId: String, val category: NotificationCategory) {
+    CLASS(CHANNEL_CLASS, NotificationCategory.CLASS),
+    EXAM(CHANNEL_EXAM, NotificationCategory.EXAM),
+    REGISTRATION(CHANNEL_EXAM_REGISTRATION, NotificationCategory.SEMESTER),
+    ATTENDANCE(CHANNEL_ATTENDANCE, NotificationCategory.ATTENDANCE),
+    SEMESTER(CHANNEL_SEMESTER, NotificationCategory.SEMESTER)
 }
 
 const val CHANNEL_CLASS = "class_reminders"
 const val CHANNEL_EXAM = "exam_reminders"
 const val CHANNEL_EXAM_REGISTRATION = "exam_date_registration"
+const val CHANNEL_ATTENDANCE = "attendance_reminders"
+const val CHANNEL_SEMESTER = "semester_reminders"
+
+/** Pure delivery decision: whether to post a system notification and its delivery status. */
+data class DeliveryDecision(
+    val postSystem: Boolean,
+    val silent: Boolean,
+    val status: DeliveryStatus
+)
+
+object NotificationDeliveryPolicy {
+    fun decide(
+        preferences: UserPreferences,
+        minutesOfDay: Int,
+        hasSystemPermission: Boolean,
+        systemNotificationsEnabled: Boolean = true
+    ): DeliveryDecision {
+        if (!preferences.notificationsEnabled) {
+            return DeliveryDecision(postSystem = false, silent = true, status = DeliveryStatus.IN_APP_ONLY)
+        }
+        if (!hasSystemPermission || !systemNotificationsEnabled) {
+            return DeliveryDecision(postSystem = false, silent = true, status = DeliveryStatus.IN_APP_ONLY)
+        }
+        if (preferences.quietHoursEnabled && isWithinQuietHours(
+                minutesOfDay,
+                preferences.quietHoursStartMinutes,
+                preferences.quietHoursEndMinutes
+            )
+        ) {
+            return DeliveryDecision(postSystem = false, silent = true, status = DeliveryStatus.QUIET_HOURS)
+        }
+        val silent = !preferences.notificationSoundEnabled && !preferences.notificationVibrationEnabled
+        return DeliveryDecision(
+            postSystem = true,
+            silent = silent,
+            status = if (silent) DeliveryStatus.SILENCED else DeliveryStatus.DELIVERED
+        )
+    }
+}
 
 object ReminderNotifications {
 
@@ -32,6 +75,10 @@ object ReminderNotifications {
     private const val CHANNEL_EXAM_DESCRIPTION = "یادآوری ۷، ۳ و ۱ روز مانده به امتحان و پیش از شروع آن"
     private const val CHANNEL_REGISTRATION_NAME = "ثبت تاریخ امتحانات"
     private const val CHANNEL_REGISTRATION_DESCRIPTION = "یادآوری نزدیک شدن به پایان ترم برای ثبت تاریخ امتحان‌ها"
+    private const val CHANNEL_ATTENDANCE_NAME = "یادآوری حضور و غیاب"
+    private const val CHANNEL_ATTENDANCE_DESCRIPTION = "یادآوری جلسات ثبت‌نشده و هشدار سقف غیبت"
+    private const val CHANNEL_SEMESTER_NAME = "یادآوری‌های ترم"
+    private const val CHANNEL_SEMESTER_DESCRIPTION = "نقاط عطف ترم و ثبت تاریخ امتحانات"
 
     /** Creates all channels idempotently; called from Application and receivers. */
     fun ensureChannels(context: Context) {
@@ -62,9 +109,27 @@ object ReminderNotifications {
             description = CHANNEL_REGISTRATION_DESCRIPTION
             enableVibration(true)
         }
+        val attendanceChannel = NotificationChannel(
+            CHANNEL_ATTENDANCE,
+            CHANNEL_ATTENDANCE_NAME,
+            NotificationManager.IMPORTANCE_DEFAULT
+        ).apply {
+            description = CHANNEL_ATTENDANCE_DESCRIPTION
+            enableVibration(true)
+        }
+        val semesterChannel = NotificationChannel(
+            CHANNEL_SEMESTER,
+            CHANNEL_SEMESTER_NAME,
+            NotificationManager.IMPORTANCE_DEFAULT
+        ).apply {
+            description = CHANNEL_SEMESTER_DESCRIPTION
+            enableVibration(true)
+        }
         manager.createNotificationChannel(classChannel)
         manager.createNotificationChannel(examChannel)
         manager.createNotificationChannel(registrationChannel)
+        manager.createNotificationChannel(attendanceChannel)
+        manager.createNotificationChannel(semesterChannel)
     }
 
     /**
@@ -92,7 +157,9 @@ object ReminderNotifications {
         kind: ReminderKind,
         notificationId: Int,
         title: String,
-        body: String
+        body: String,
+        deepLink: String = NotificationDeepLinks.forKind(kind),
+        silent: Boolean = false
     ) {
         ensureChannels(context)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -110,6 +177,7 @@ object ReminderNotifications {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_CLEAR_TOP or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(NotificationDeepLinks.EXTRA_DEEP_LINK, deepLink)
         }
         val contentIntent = PendingIntent.getActivity(
             context,
@@ -126,6 +194,7 @@ object ReminderNotifications {
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_EVENT)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setSilent(silent)
             .build()
         try {
             manager.notify(notificationId, notification)

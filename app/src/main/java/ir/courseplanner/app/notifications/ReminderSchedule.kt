@@ -7,7 +7,11 @@ import ir.courseplanner.app.data.preferences.UserPreferences
 import ir.courseplanner.app.data.preferences.normalizeMinutesOfDay
 import ir.courseplanner.app.data.preferences.DEFAULT_EXAM_REMINDER_TIME_MINUTES
 import ir.courseplanner.app.data.preferences.normalizeReminderLeadMinutes
+import ir.courseplanner.app.engine.AttendanceEngine
+import ir.courseplanner.app.engine.AttendanceLimitState
+import ir.courseplanner.app.engine.AttendanceOverview
 import ir.courseplanner.app.engine.ExamCenterEngine
+import ir.courseplanner.app.engine.ExamSemesterStatus
 import ir.courseplanner.app.engine.ExamWithCourse
 import ir.courseplanner.app.engine.ScheduleEngine
 import ir.courseplanner.app.util.EpochTime
@@ -21,7 +25,11 @@ data class ReminderEvent(
     val title: String,
     val body: String,
     val key: String,
-    val notificationId: Int
+    val notificationId: Int,
+    val category: NotificationCategory = kind.category,
+    val deepLink: String = NotificationDeepLinks.forKind(kind),
+    val relatedCourseId: Long? = null,
+    val relatedExamId: Long? = null
 )
 
 /**
@@ -37,6 +45,13 @@ object ReminderSchedule {
     /** Rolling scheduling window for weekly classes; alarms resync on fire. */
     const val CLASS_WINDOW_DAYS = 14
 
+    /** Local time used for attendance reminders when the condition exists. */
+    const val ATTENDANCE_REMINDER_MINUTES = 18 * 60
+
+    /** Semester milestone progress thresholds (halfway and near the end). */
+    const val SEMESTER_MIDPOINT_PERCENT = 50
+    const val SEMESTER_NEAR_END_PERCENT = 90
+
     /** Window used for one-off exam reminders (enough for a full term). */
     const val EXAM_WINDOW_DAYS = 180
 
@@ -50,10 +65,15 @@ object ReminderSchedule {
         nowMillis: Long,
         tz: TimeZone = TimeZone.getDefault(),
         exams: List<ExamWithCourse> = emptyList(),
-        activeCourses: List<Course> = emptyList()
+        activeCourses: List<Course> = emptyList(),
+        attendanceOverview: AttendanceOverview? = null,
+        firedKeys: Set<String> = emptySet(),
+        cancelledSessionKeys: Set<String> = emptySet()
     ): List<ReminderEvent> {
         if (!preferences.notificationsEnabled || !preferences.isTermActive) return emptyList()
-        if (sections.isEmpty() && exams.isEmpty() && activeCourses.isEmpty()) return emptyList()
+        if (sections.isEmpty() && exams.isEmpty() && activeCourses.isEmpty() && attendanceOverview == null) {
+            return emptyList()
+        }
 
         val now = EpochTime.clockAt(nowMillis, tz)
         val leadMinutes = normalizeReminderLeadMinutes(preferences.reminderLeadMinutes)
@@ -65,7 +85,7 @@ object ReminderSchedule {
         val managedExamKeys = exams.mapTo(mutableSetOf()) { it.exam.courseId to it.exam.examDateEpochDay }
 
         // ---- Before-class reminders (weekly sessions, parity-aware) ----
-        for (offset in 0 until CLASS_WINDOW_DAYS) {
+        if (preferences.classNotificationsEnabled) for (offset in 0 until CLASS_WINDOW_DAYS) {
             val dayEpoch = now.epochDay + offset
             val appDay = JalaliDate.appDayIndexOfEpochDay(dayEpoch)
             val parity = ScheduleEngine.academicWeek(
@@ -78,6 +98,9 @@ object ReminderSchedule {
                     it.dayOfWeek == appDay && ScheduleEngine.occursInWeek(it, parity)
                 }
                 for (session in matching) {
+                    val sessionKey = "${section.section.id}:$dayEpoch:" +
+                        ClassSession.normalizeDigits(session.startTime.trim())
+                    if (sessionKey in cancelledSessionKeys) continue
                     val startMinutes = ClassSession.parseTimeMinutesOrNull(session.startTime)
                         ?: continue
                     val endMinutes = ClassSession.parseTimeMinutesOrNull(session.endTime)
@@ -97,7 +120,9 @@ object ReminderSchedule {
                             title = "کلاس ${section.course.name}",
                             body = body,
                             key = key,
-                            notificationId = stableNotificationId(key)
+                            notificationId = stableNotificationId(key),
+                            deepLink = NotificationDeepLinks.SCHEDULE,
+                            relatedCourseId = section.course.id
                         )
                     )
                 }
@@ -105,7 +130,7 @@ object ReminderSchedule {
         }
 
         // ---- Before-exam + night-before-exam reminders ----
-        for (section in sections) {
+        if (preferences.examNotificationsEnabled) for (section in sections) {
             val examDate = JalaliDate.parse(section.section.examDate) ?: continue
             val examDay = JalaliDate.toEpochDay(examDate.year, examDate.month, examDate.day)
                 ?: continue
@@ -140,7 +165,9 @@ object ReminderSchedule {
                         title = "امتحان فردا: ${section.course.name}",
                         body = body,
                         key = key,
-                        notificationId = stableNotificationId(key)
+                        notificationId = stableNotificationId(key),
+                        deepLink = NotificationDeepLinks.EXAMS,
+                        relatedCourseId = section.course.id
                     )
                 )
             }
@@ -159,7 +186,9 @@ object ReminderSchedule {
                             title = "امتحان ${section.course.name}",
                             body = body,
                             key = key,
-                            notificationId = stableNotificationId(key)
+                            notificationId = stableNotificationId(key),
+                            deepLink = NotificationDeepLinks.EXAMS,
+                            relatedCourseId = section.course.id
                         )
                     )
                 }
@@ -171,7 +200,7 @@ object ReminderSchedule {
             preferences.examReminderTimeMinutes,
             DEFAULT_EXAM_REMINDER_TIME_MINUTES
         )
-        for (examWithCourse in exams) {
+        if (preferences.examNotificationsEnabled) for (examWithCourse in exams) {
             val exam = examWithCourse.exam
             val examDay = exam.examDateEpochDay
             val daysUntil = examDay - now.epochDay
@@ -194,19 +223,27 @@ object ReminderSchedule {
                         title = "یادآوری امتحان",
                         body = body,
                         key = key,
-                        notificationId = stableNotificationId(key)
+                        notificationId = stableNotificationId(key),
+                        deepLink = NotificationDeepLinks.exam(exam.id),
+                        relatedCourseId = exam.courseId,
+                        relatedExamId = exam.id
                     )
                 )
             }
         }
 
         // ---- Smart end-of-semester exam-date registration reminder ----
-        val registration = ExamCenterEngine.pendingRegistrationNotification(
-            activeCourses = activeCourses,
-            exams = exams.map { it.exam },
-            preferences = preferences,
-            todayEpochDay = now.epochDay
-        )
+        val registration = if (
+            preferences.semesterNotificationsEnabled &&
+            preferences.semesterMissingExamReminderEnabled
+        ) {
+            ExamCenterEngine.pendingRegistrationNotification(
+                activeCourses = activeCourses,
+                exams = exams.map { it.exam },
+                preferences = preferences,
+                todayEpochDay = now.epochDay
+            )
+        } else null
         if (registration != null) {
             val todayReminderMillis = EpochTime.localDateTimeMillis(
                 now.epochDay,
@@ -227,13 +264,130 @@ object ReminderSchedule {
                     title = REGISTRATION_REMINDER_TITLE,
                     body = REGISTRATION_REMINDER_BODY,
                     key = key,
-                    notificationId = stableNotificationId(key)
+                    notificationId = stableNotificationId(key),
+                    deepLink = NotificationDeepLinks.EXAM_ADD
                 )
             )
         }
 
+        // ---- Attendance reminders (optional, condition-deduped) ----
+        if (attendanceOverview != null && preferences.attendanceNotificationsEnabled) {
+            val attendanceTrigger = EpochTime.localDateTimeMillis(
+                now.epochDay,
+                ATTENDANCE_REMINDER_MINUTES,
+                tz
+            ).let { scheduled -> if (scheduled > nowMillis) scheduled else nowMillis + 60_000L }
+
+            if (preferences.attendanceMissingRecordReminderEnabled &&
+                attendanceOverview.pendingSessions.isNotEmpty()
+            ) {
+                val pending = attendanceOverview.pendingSessions
+                val signature = pending.map { it.id }.sorted().joinToString("|")
+                val key = "attendance:unrecorded:${signature.hashCode()}"
+                val countFa = JalaliDate.toFaDigits(pending.size)
+                events.add(
+                    ReminderEvent(
+                        kind = ReminderKind.ATTENDANCE,
+                        triggerAtMillis = attendanceTrigger,
+                        title = "جلسات ثبت‌نشدهٔ حضور و غیاب",
+                        body = "$countFa جلسهٔ برگزارشده هنوز ثبت نشده است؛ برای ثبت به بخش حضور و غیاب برو.",
+                        key = key,
+                        notificationId = stableNotificationId(key),
+                        deepLink = NotificationDeepLinks.ATTENDANCE
+                    )
+                )
+            }
+
+            if (preferences.attendanceAbsenceLimitReminderEnabled) {
+                for (course in attendanceOverview.courses) {
+                    val limit = course.policy.absenceLimit ?: continue
+                    val state = course.limitState
+                    if (state != AttendanceLimitState.NEAR &&
+                        state != AttendanceLimitState.REACHED &&
+                        state != AttendanceLimitState.EXCEEDED
+                    ) continue
+                    val key = "attendance:limit:${course.courseId}:${state.name}:${course.absenceCount}"
+                    val usedFa = JalaliDate.toFaDigits(course.absenceCount)
+                    val limitFa = JalaliDate.toFaDigits(limit)
+                    val body = when (state) {
+                        AttendanceLimitState.NEAR ->
+                            "به سقف غیبت نزدیک شده‌ای: $usedFa از $limitFa جلسه."
+                        AttendanceLimitState.REACHED ->
+                            "به سقف غیبت رسیده‌ای: $usedFa از $limitFa جلسه."
+                        AttendanceLimitState.EXCEEDED ->
+                            "از سقف غیبت فراتر رفته‌ای: $usedFa جلسه (سقف $limitFa)."
+                        else -> ""
+                    }
+                    events.add(
+                        ReminderEvent(
+                            kind = ReminderKind.ATTENDANCE,
+                            triggerAtMillis = attendanceTrigger,
+                            title = "هشدار غیبت: ${course.name}",
+                            body = body,
+                            key = key,
+                            notificationId = stableNotificationId(key),
+                            deepLink = NotificationDeepLinks.ATTENDANCE,
+                            relatedCourseId = course.courseId
+                        )
+                    )
+                }
+            }
+        }
+
+        // ---- Semester milestone reminders (halfway / near end) ----
+        if (preferences.semesterNotificationsEnabled &&
+            preferences.semesterMilestoneReminderEnabled
+        ) {
+            val progress = ExamCenterEngine.semesterProgress(
+                preferences.semesterStartEpochDay,
+                preferences.semesterWeeks,
+                now.epochDay
+            )
+            if (progress.status == ExamSemesterStatus.IN_PROGRESS) {
+                val stage = when {
+                    progress.percent >= SEMESTER_NEAR_END_PERCENT -> 2
+                    progress.percent >= SEMESTER_MIDPOINT_PERCENT -> 1
+                    else -> 0
+                }
+                if (stage > 0) {
+                    val milestonePercent = if (stage == 1) SEMESTER_MIDPOINT_PERCENT
+                    else SEMESTER_NEAR_END_PERCENT
+                    val key = "semester:milestone:$stage:${progress.startEpochDay}:${progress.endEpochDayExclusive}"
+                    val todayReminderMillis = EpochTime.localDateTimeMillis(
+                        now.epochDay,
+                        reminderMinutes,
+                        tz
+                    )
+                    val trigger = if (todayReminderMillis > nowMillis) {
+                        todayReminderMillis
+                    } else {
+                        nowMillis + 60_000L
+                    }
+                    val percentFa = JalaliDate.toFaDigits(progress.percent)
+                    val title = if (stage == 1) "نیمهٔ ترم گذشت" else "روزهای پایانی ترم"
+                    val body = if (stage == 1) {
+                        "$percentFa٪ از ترم را پشت سر گذاشته‌ای."
+                    } else {
+                        "$percentFa٪ از ترم گذشته است؛ برای پایان ترم آماده شو."
+                    }
+                    events.add(
+                        ReminderEvent(
+                            kind = ReminderKind.SEMESTER,
+                            triggerAtMillis = trigger,
+                            title = title,
+                            body = body,
+                            key = key,
+                            notificationId = stableNotificationId(key),
+                            deepLink = NotificationDeepLinks.HOME
+                        )
+                    )
+                }
+            }
+        }
+
         return events
             .distinctBy { it.key }
+            .filterNot { it.key in firedKeys }
             .sortedWith(compareBy<ReminderEvent> { it.triggerAtMillis }.thenBy { it.key })
     }
 
