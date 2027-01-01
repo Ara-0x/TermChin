@@ -21,8 +21,8 @@ android {
     // NOTE: versionCode MUST be bumped on every user-facing APK release.
     // Android refuses to install an "update" with the same versionCode,
     // which is exactly why latest changes looked "missing" on the APK.
-    versionCode = 42
-    versionName = "2.25.0"
+    versionCode = 43
+    versionName = "2.26.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

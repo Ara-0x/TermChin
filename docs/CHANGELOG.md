@@ -4,6 +4,48 @@ Notable changes to TermChin (Course Planner), newest first.
 Versions are written as `versionName (versionCode)` exactly as they appear in
 `app/build.gradle.kts` — the single source of truth also checked by CI.
 
+## [2.26.0] (43) — 2027-01-01 Notification center, widgets, Courses/Schedule polish & floating navigation
+
+Brings together the changes since 2.25.0: a unified local notification center,
+four responsive home-screen widgets, smoother Courses and Schedule Builder
+flows, and a redesigned floating dark-glass bottom navigation bar. Room schema
+stays at v10 and existing backups/imports remain compatible.
+
+- **Notification center** (`NotificationCenter.kt`, `NotificationCenterScreen.kt`,
+  `ReminderSchedule.kt`, `ReminderScheduler.kt`, `ReminderAlarmReceiver.kt`):
+  centralized local notifications with category gating (master switch,
+  per-category switches), quiet hours, sound/vibration policy, persisted
+  history with read/unread state, Today/Yesterday/Earlier grouping, mark-all-read,
+  clear history and deep links for home, schedule, courses, exams, attendance
+  and the notification center. Added attendance, semester and timetable-change
+  reminders alongside existing class/exam reminders, with duplicate prevention
+  and rescheduling after data or preference changes. Notification preferences
+  are included in backups.
+- **Home-screen widgets** (`ScheduleWidgetProviders.kt`,
+  `ScheduleWidgetUpdater.kt`, `WidgetSnapshots.kt`, `widget_info_*.xml`): four
+  native widgets in small/medium/large sizes — «کلاس بعدی», «برنامه امروز»,
+  «امتحان بعدی» and «وضعیت ترم» — rendered from real repository data with
+  honest empty/completed/not-configured states, refresh on data/preference
+  changes and resize, and deep-link tap targets. Cancelled sessions are
+  excluded and widgets never poll from the app.
+- **Courses & Schedule Builder polish** (`CoursesScreen.kt`,
+  `ScheduleSetup.kt`, `CourseRepository.kt`, `CoursePlannerViewModel.kt`):
+  compact course picker for the Schedule Builder and single-flow scrolling for
+  the Courses page, with supporting ViewModel and UI tests.
+- **Floating bottom navigation redesign** (`TermChinBottomBar.kt`,
+  `TermChinDesign.kt`): centered dark-glass floating bar with width cap on
+  tablet/desktop, RTL-aware sliding blue/indigo active capsule, filled active
+  and outlined inactive icons, consistent 230 ms easing, light haptic/press
+  feedback, reduced-motion support, bottom safe-area inset handling and ≥48dp
+  touch targets. Re-tapping the active destination is a no-op that preserves
+  page state, navigation history and Android back behavior.
+- **Tests & docs**: notification system, receiver and center UI tests,
+  responsive widget tests, Courses/Schedule UI tests, bottom-bar contract
+  tests (RTL order, active transitions, animation, reduced motion, touch
+  targets, small/large layouts, content clearance, system insets), full-shell
+  five-destination/state-preservation/back tests and Roborazzi screenshots
+  (`docs/NOTIFICATIONS_AND_WIDGETS.md`).
+
 ## [2.25.0] (42) — 2026-12-29 Exam Management Center (امتحانات)
 
 Replaces the «جزوات» bottom-navigation tab with a full Exam Management Center
