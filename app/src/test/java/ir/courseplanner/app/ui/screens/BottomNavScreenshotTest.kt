@@ -23,6 +23,8 @@ import ir.courseplanner.app.data.local.AppDatabase
 import ir.courseplanner.app.data.model.ClassSession
 import ir.courseplanner.app.data.model.Course
 import ir.courseplanner.app.data.model.CourseSection
+import ir.courseplanner.app.data.model.Exam
+import ir.courseplanner.app.data.model.ExamType
 import ir.courseplanner.app.data.preferences.AppColorTheme
 import ir.courseplanner.app.data.preferences.PreferencesManager
 import ir.courseplanner.app.data.repository.CourseRepository
@@ -31,6 +33,7 @@ import ir.courseplanner.app.ui.CoursePlannerViewModel
 import ir.courseplanner.app.ui.cancelForTest
 import ir.courseplanner.app.ui.theme.AuroraBackground
 import ir.courseplanner.app.ui.theme.MyApplicationTheme
+import ir.courseplanner.app.util.JalaliDate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -97,6 +100,7 @@ class BottomNavScreenshotTest {
             launch { viewModel.allCourses.collect { } }
             launch { viewModel.departmentNames.collect { } }
             launch { viewModel.coursesUiState.collect { } }
+            launch { viewModel.examsUiState.collect { } }
         }
     }
 
@@ -147,10 +151,54 @@ class BottomNavScreenshotTest {
         }
     }
 
+    @Test
+    fun bottom_nav_exams_dark() {
+        runBlocking {
+            seedAndCapture(
+                name = "design_bottom_nav_exams_dark",
+                dark = true,
+                selected = AppDestination.EXAMS,
+                extraSeed = { courseIds ->
+                    val today = JalaliDate.todayEpochDay()
+                    db.examDao().insertExam(
+                        Exam(
+                            courseId = courseIds[0],
+                            examType = ExamType.MIDTERM,
+                            examDateEpochDay = today + 2,
+                            examTime = "10:00",
+                            location = "کلاس ۲۰۴"
+                        )
+                    )
+                    db.examDao().insertExam(
+                        Exam(
+                            courseId = courseIds[1],
+                            examType = ExamType.FINAL,
+                            examDateEpochDay = today + 7,
+                            examTime = "13:30",
+                            location = "آزمایشگاه ۲"
+                        )
+                    )
+                    db.examDao().insertExam(
+                        Exam(
+                            courseId = courseIds[2],
+                            examType = ExamType.QUIZ,
+                            examDateEpochDay = today + 14,
+                            examTime = "08:00",
+                            location = "کلاس ۱۰۱"
+                        )
+                    )
+                }
+            ) { modifier ->
+                ExamsScreen(viewModel = viewModel, modifier = modifier)
+            }
+        }
+    }
+
     private suspend fun seedAndCapture(
         name: String,
         dark: Boolean,
         selected: AppDestination,
+        extraSeed: (suspend (List<Long>) -> Unit)? = null,
         screen: @Composable (Modifier) -> Unit
     ) {
         val preferences = PreferencesManager(
@@ -168,38 +216,41 @@ class BottomNavScreenshotTest {
             preferences.preferences.first { it.studentName == "امیررضا" }
         }
 
-        seedCourse(
-            code = "10103",
-            name = "ریاضی عمومی ۱",
-            day = now.appDayIdx,
-            start = minutes(now.nowMinutes - 30),
-            end = minutes(now.nowMinutes + 60),
-            location = "کلاس ۲۰۴"
+        val courseIds = listOf(
+            seedCourse(
+                code = "10103",
+                name = "ریاضی عمومی ۱",
+                day = now.appDayIdx,
+                start = minutes(now.nowMinutes - 30),
+                end = minutes(now.nowMinutes + 60),
+                location = "کلاس ۲۰۴"
+            ),
+            seedCourse(
+                code = "10201",
+                name = "برنامه‌سازی پیشرفته",
+                day = now.appDayIdx,
+                start = minutes(now.nowMinutes + 120),
+                end = minutes(now.nowMinutes + 210),
+                location = "آزمایشگاه ۲"
+            ),
+            seedCourse(
+                code = "10302",
+                name = "ساختمان داده",
+                day = now.appDayIdx,
+                start = minutes(now.nowMinutes - 240),
+                end = minutes(now.nowMinutes - 150),
+                location = "کلاس ۱۰۱"
+            ),
+            seedCourse(
+                code = "10404",
+                name = "مدارهای الکتریکی",
+                day = (now.appDayIdx + 1) % 6,
+                start = "08:00",
+                end = "09:30",
+                location = "کلاس ۳۰۲"
+            )
         )
-        seedCourse(
-            code = "10201",
-            name = "برنامه‌سازی پیشرفته",
-            day = now.appDayIdx,
-            start = minutes(now.nowMinutes + 120),
-            end = minutes(now.nowMinutes + 210),
-            location = "آزمایشگاه ۲"
-        )
-        seedCourse(
-            code = "10302",
-            name = "ساختمان داده",
-            day = now.appDayIdx,
-            start = minutes(now.nowMinutes - 240),
-            end = minutes(now.nowMinutes - 150),
-            location = "کلاس ۱۰۱"
-        )
-        seedCourse(
-            code = "10404",
-            name = "مدارهای الکتریکی",
-            day = (now.appDayIdx + 1) % 6,
-            start = "08:00",
-            end = "09:30",
-            location = "کلاس ۳۰۲"
-        )
+        extraSeed?.invoke(courseIds)
 
         composeTestRule.setContent {
             CompositionLocalProvider(
@@ -239,7 +290,7 @@ class BottomNavScreenshotTest {
         start: String,
         end: String,
         location: String
-    ) {
+    ): Long {
         val courseId = db.courseDao().insertCourse(
             Course(code = code, name = name, credits = 3, isSelectedForGeneration = true)
         )
@@ -260,6 +311,7 @@ class BottomNavScreenshotTest {
                 location = location
             )
         )
+        return courseId
     }
 
     private fun minutes(value: Int): String {
