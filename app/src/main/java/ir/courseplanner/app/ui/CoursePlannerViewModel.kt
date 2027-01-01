@@ -1109,6 +1109,9 @@ class CoursePlannerViewModel @Inject constructor(
     }
 
     fun navigateTo(destination: AppDestination) {
+        // Re-selecting the current tab is a no-op so page composition/state is
+        // never torn down by an accidental double tap.
+        if (_currentDestination.value == destination) return
         _currentDestination.value = destination
     }
 

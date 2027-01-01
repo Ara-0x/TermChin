@@ -49,8 +49,8 @@ object TermChinDesign {
     /** Large radius for planner card (CSS: 26px). */
     val PlannerRadius: Dp = 24.dp
 
-    /** Bottom navigation pill radius (CSS: 25px). */
-    val BottomNavRadius: Dp = 24.dp
+    /** Floating bottom navigation capsule radius. */
+    val BottomNavRadius: Dp = 28.dp
 
     /** The only card elevation in the app. Hierarchy comes from tonal surface
      * color and a hairline outline, never a second shadow step. */
@@ -112,8 +112,8 @@ object TermChinDesign {
     val StatIconSize: Dp = 34.dp
     val StatIconRadius: Dp = 12.dp
 
-    /** Bottom nav height (CSS: 74px). */
-    val BottomNavHeight: Dp = 74.dp
+    /** Floating bottom navigation height (compact enough to leave content room). */
+    val BottomNavHeight: Dp = 66.dp
 
     /** Search field height (CSS: 52px, radius 17px). */
     val SearchFieldHeight: Dp = 52.dp
